@@ -6,6 +6,7 @@
   - 顶部状态栏图标菜单 → 点击「设置…」
   - Workspace 触控栏/软件栏应用区 → 点击右侧齿轮图标按钮（`gearshape`）
   - Workspace 触控栏/软件栏应用区空态时 → 点击「自定义app」按钮
+- 工具栏分为「显示」「用量」「应用」三页，使用系统浅色或深色外观。「显示」管理镜像和启动行为，「用量」管理布局与订阅，「应用」管理固定槽位。订阅和应用条目在进入对应页时加载。
 - 关键选择器：
   - 窗口 Title：`ToubarReplace 设置`
   - 窗口 Frame Autosave：`ToubarReplaceSettingsWindow`

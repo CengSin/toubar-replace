@@ -197,8 +197,8 @@ final class TouchBarSurfaceView: NSView {
             imageView.isHidden = true
             return
         }
-        imageView.isHidden = false
-        if !keepsDiagnostic { statusLabel.isHidden = true }
+        if imageView.isHidden { imageView.isHidden = false }
+        if !keepsDiagnostic && !statusLabel.isHidden { statusLabel.isHidden = true }
         guard renderingEnabled else { return }
         if desktopTheme == .glass && !alreadyComposed {
             glassPipeline.submit(image, token: MirrorGlassFrameToken(
@@ -318,7 +318,7 @@ final class TouchBarWindowController: NSWindowController, NSWindowDelegate {
     private var spaceVisibilityMonitor: DesktopSpaceVisibilityMonitor?
     private let functionKeyMonitor: TouchBarFunctionKeyMonitor
     private let quotaStore = QuotaSnapshotStore()
-    private let workspaceTouchBarController = WorkspaceTouchBarController()
+    private var workspaceTouchBarController: WorkspaceTouchBarController?
     private let switcherTouchBarController = SwitcherTouchBarController()
     private let wakeTouchBarController = DesktopWakeTouchBarController()
     private var isSynchronizingTouchBar = false
@@ -434,7 +434,10 @@ final class TouchBarWindowController: NSWindowController, NSWindowDelegate {
         }
         hasRestoredFrame = restoredFrame
         panel.delegate = self
-        capsuleController.onExpansionChanged = { [weak self] _ in self?.synchronizePhysicalTouchBar() }
+        capsuleController.onExpansionChanged = { [weak self] _ in
+            self?.synchronizePhysicalTouchBar()
+            self?.updateQuotaRefreshActivity()
+        }
         capsuleController.onAnimationStarted = { [weak self] in self?.synchronizePhysicalTouchBar() }
         capsuleController.onAnimationCompleted = { [weak self] in self?.synchronizePhysicalTouchBar() }
         wakeTouchBarController.onWake = { [weak self] in
@@ -483,7 +486,7 @@ final class TouchBarWindowController: NSWindowController, NSWindowDelegate {
             )
         if enterWorkspace {
             if usesSoftwareWorkspace {
-                enterSoftwareWorkspace(isLaunch: true)
+                enterSoftwareWorkspace()
             } else {
                 enterHardwareWorkspace(isLaunch: true)
             }
@@ -505,7 +508,7 @@ final class TouchBarWindowController: NSWindowController, NSWindowDelegate {
         hardwareResumeTask = nil
         spaceVisibilityMonitor?.stop()
         cancelWorkspaceAsyncWork(invalidateSession: true)
-        workspaceTouchBarController.dismiss()
+        workspaceTouchBarController?.dismiss()
         switcherTouchBarController.dismiss()
         wakeTouchBarController.dismiss()
         capsuleController.stop()
@@ -626,7 +629,7 @@ final class TouchBarWindowController: NSWindowController, NSWindowDelegate {
 
     func positionWindow() {
         guard let window else { return }
-        let screen = NSScreen.main ?? NSScreen.screens[0]
+        guard let screen = NSScreen.main ?? NSScreen.screens.first else { return }
         let visibleFrame = screen.visibleFrame
         let frame = window.frame
         let mirrorSize = capsuleView.expandedSize
@@ -682,41 +685,42 @@ final class TouchBarWindowController: NSWindowController, NSWindowDelegate {
 
     private func persistCurrentPixelSize() {
         let pixelSize = mirrorPixelSize
-        TouchBarPreferences.mirrorPixelSize = pixelSize
         onPixelSizeChanged?(pixelSize)
     }
 
     private func installWorkspaceActions() {
-        rootView.workspaceView.onCollapse = { [weak self] in self?.capsuleController.setExpanded(false) }
-        workspaceTouchBarController.onCollapse = { [weak self] in self?.capsuleController.setExpanded(false) }
+        rootView.configureWorkspaceView = { [weak self] view in
+            view.onCollapse = { [weak self] in self?.capsuleController.setExpanded(false) }
+            view.onToggleWorkspace = { [weak self] in self?.toggleWorkspace() }
+            view.onOpenSettings = { [weak self] in self?.onOpenSettings?() }
+            view.onOpenCustomApp = { [weak self] app in self?.openCustomWorkspaceApp(app) }
+            if let self {
+                view.showQuota(self.quotaStore.boardState())
+                if let state = self.physicalQuotaScrollState { view.mirrorQuotaScrollState(state) }
+            }
+        }
         switcherTouchBarController.onCollapse = { [weak self] in self?.capsuleController.setExpanded(false) }
-        workspaceTouchBarController.onQuotaScrollStateChanged = { [weak self] state in
-            self?.rootView.workspaceView.mirrorQuotaScrollState(state)
-        }
-        rootView.workspaceView.onToggleWorkspace = { [weak self] in
-            self?.toggleWorkspace()
-        }
-        rootView.workspaceView.onOpenSettings = { [weak self] in
-            self?.onOpenSettings?()
-        }
-        rootView.workspaceView.onOpenCustomApp = { [weak self] app in
-            self?.openCustomWorkspaceApp(app)
-        }
-        workspaceTouchBarController.onOpenSettings = { [weak self] in
-            self?.onOpenSettings?()
-        }
-        workspaceTouchBarController.onOpenCustomApp = { [weak self] app in
-            self?.openCustomWorkspaceApp(app)
-        }
-        workspaceTouchBarController.onPresentationInterrupted = { [weak self] in
-            self?.handleWorkspacePresentationInterrupted()
-        }
-        workspaceTouchBarController.onToggleWorkspace = { [weak self] in
-            self?.toggleWorkspace()
-        }
         switcherTouchBarController.onToggleWorkspace = { [weak self] in
             self?.toggleWorkspace()
         }
+    }
+
+    private var physicalQuotaScrollState: QuotaScrollState?
+
+    private func physicalWorkspace() -> WorkspaceTouchBarController {
+        if let workspaceTouchBarController { return workspaceTouchBarController }
+        let controller = WorkspaceTouchBarController()
+        controller.onCollapse = { [weak self] in self?.capsuleController.setExpanded(false) }
+        controller.onToggleWorkspace = { [weak self] in self?.toggleWorkspace() }
+        controller.onOpenSettings = { [weak self] in self?.onOpenSettings?() }
+        controller.onOpenCustomApp = { [weak self] app in self?.openCustomWorkspaceApp(app) }
+        controller.onPresentationInterrupted = { [weak self] in self?.handleWorkspacePresentationInterrupted() }
+        controller.onQuotaScrollStateChanged = { [weak self] state in
+            self?.physicalQuotaScrollState = state
+            self?.rootView.loadedWorkspaceView?.mirrorQuotaScrollState(state)
+        }
+        workspaceTouchBarController = controller
+        return controller
     }
 
     private var usesSoftwareWorkspace: Bool {
@@ -782,7 +786,7 @@ final class TouchBarWindowController: NSWindowController, NSWindowDelegate {
         switch desktopTouchBarPresentation {
         case .inactive:
             wakeTouchBarController.dismiss()
-            workspaceTouchBarController.dismiss()
+            workspaceTouchBarController?.dismiss()
             switcherTouchBarController.dismiss()
             capture.stop()
         case .wake:
@@ -790,13 +794,13 @@ final class TouchBarWindowController: NSWindowController, NSWindowDelegate {
             physicalWorkspacePresentationTask = nil
             rootView.suppressesCapture = true
             capture.pause()
-            workspaceTouchBarController.dismiss()
+            workspaceTouchBarController?.dismiss()
             switcherTouchBarController.dismiss()
             wakeTouchBarController.present()
         case .scene:
             wakeTouchBarController.dismiss()
             if rootView.scene == .workspace {
-                if !workspaceTouchBarController.isPresented {
+                if workspaceTouchBarController?.isPresented != true {
                     completeHardwareWorkspacePresentation(isLaunch: true)
                 }
             } else {
@@ -810,7 +814,7 @@ final class TouchBarWindowController: NSWindowController, NSWindowDelegate {
     private func reconcilePhysicalTouchBar() {
         guard isRunning, !isHardwareSessionPaused, !usesSoftwareWorkspace else { return }
         switcherTouchBarController.reconcilePresentation()
-        workspaceTouchBarController.reconcilePresentation()
+        workspaceTouchBarController?.reconcilePresentation()
         wakeTouchBarController.reconcilePresentation()
     }
 
@@ -829,28 +833,20 @@ final class TouchBarWindowController: NSWindowController, NSWindowDelegate {
     }
 
 
-    private func enterSoftwareWorkspace(isLaunch: Bool) {
+    private func enterSoftwareWorkspace() {
         beginWorkspaceSession()
-        if !isLaunch {
-            rootView.beginSceneTransitionCover()
-        }
         rootView.setScene(.workspace)
-        switcherTouchBarController.dismiss()
         rootView.setWorkspaceFallbackVisible(true)
         updateDesktopInteraction()
-
         refreshQuotaDisplay()
         configureDesktopCapsule()
-        if !isLaunch {
-            rootView.scheduleSceneTransitionCoverFade()
-        }
     }
 
     func toggleWorkspace() {
         switch rootView.scene {
         case .mirror:
             if usesSoftwareWorkspace {
-                enterSoftwareWorkspace(isLaunch: false)
+                enterSoftwareWorkspace()
                 return
             }
             enterHardwareWorkspace(isLaunch: false)
@@ -893,7 +889,7 @@ final class TouchBarWindowController: NSWindowController, NSWindowDelegate {
     private func completeHardwareWorkspacePresentation(isLaunch: Bool) {
         guard desktopTouchBarPresentation == .scene else { return }
         do {
-            try workspaceTouchBarController.present()
+            try physicalWorkspace().present()
             forceFloatingSwitcher = false
             rootView.setWorkspaceFallbackVisible(false)
             updateDesktopInteraction()
@@ -920,13 +916,9 @@ final class TouchBarWindowController: NSWindowController, NSWindowDelegate {
 
     private func closeWorkspace() {
         cancelWorkspaceAsyncWork(invalidateSession: true)
-        rootView.beginSceneTransitionCover()
-        if rootView.desktopTheme == .glass {
-            rootView.setWorkspaceFallbackVisible(false)
-            rootView.setScene(.mirror)
-        }
         if !usesSoftwareWorkspace {
-            workspaceTouchBarController.dismiss()
+            rootView.beginSceneTransitionCover()
+            workspaceTouchBarController?.dismiss()
         }
         rootView.setWorkspaceFallbackVisible(false)
         rootView.setScene(.mirror)
@@ -937,7 +929,7 @@ final class TouchBarWindowController: NSWindowController, NSWindowDelegate {
         forceFloatingSwitcher = false
         configureDesktopCapsule()
         presentPhysicalSwitcherIfNeeded()
-        rootView.scheduleSceneTransitionCoverFade()
+        if !usesSoftwareWorkspace { rootView.scheduleSceneTransitionCoverFade() }
     }
 
     private func handleWorkspacePresentationInterrupted() {
@@ -957,8 +949,8 @@ final class TouchBarWindowController: NSWindowController, NSWindowDelegate {
     }
 
     func reloadCustomAppsFromPreferences() {
-        rootView.workspaceView.reloadCustomAppsFromPreferences()
-        workspaceTouchBarController.reloadCustomAppsFromPreferences()
+        rootView.loadedWorkspaceView?.reloadCustomAppsFromPreferences()
+        workspaceTouchBarController?.reloadCustomAppsFromPreferences()
     }
 
     func quotaProviderChoices() -> [QuotaProviderChoice] {
@@ -967,8 +959,8 @@ final class TouchBarWindowController: NSWindowController, NSWindowDelegate {
     }
 
     func reloadWorkspaceRegionLayout() {
-        rootView.workspaceView.needsLayout = true
-        workspaceTouchBarController.reloadRegionLayout()
+        rootView.loadedWorkspaceView?.needsLayout = true
+        workspaceTouchBarController?.reloadRegionLayout()
     }
 
     func reloadQuotaVisibilityFromPreferences() {
@@ -977,22 +969,27 @@ final class TouchBarWindowController: NSWindowController, NSWindowDelegate {
 
     private func refreshQuotaDisplay() {
         applyQuotaPlate()
-        startQuotaRefreshLoop()
+        updateQuotaRefreshActivity()
     }
 
     private func applyQuotaPlate() {
         let state = quotaStore.boardState()
-        rootView.workspaceView.showQuota(state)
-        workspaceTouchBarController.showQuota(state)
+        rootView.loadedWorkspaceView?.showQuota(state)
+        workspaceTouchBarController?.showQuota(state)
     }
 
-    private func startQuotaRefreshLoop() {
-        quotaRefreshTask?.cancel()
+    private func updateQuotaRefreshActivity() {
+        guard isRunning, !isHardwareSessionPaused, capsuleController.isExpanded, rootView.scene == .workspace else {
+            quotaRefreshTask?.cancel()
+            quotaRefreshTask = nil
+            return
+        }
+        guard quotaRefreshTask == nil else { return }
         let generation = workspaceGeneration
         quotaRefreshTask = Task { @MainActor [weak self] in
             await self?.loadOpenUsageQuota(generation: generation)
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(QuotaRefreshSchedule.interval))
+                try? await Task.sleep(for: .seconds(QuotaRefreshSchedule.interval), tolerance: .seconds(5))
                 guard !Task.isCancelled else { return }
                 await self?.loadOpenUsageQuota(generation: generation)
             }
@@ -1000,15 +997,15 @@ final class TouchBarWindowController: NSWindowController, NSWindowDelegate {
     }
 
     private func loadOpenUsageQuota(generation: UInt64) async {
-        guard canUpdateWorkspace(from: generation) else { return }
+        guard !Task.isCancelled, canUpdateWorkspace(from: generation) else { return }
         do {
             let pools = try await OpenUsageQuotaReader.fetch()
-            guard canUpdateWorkspace(from: generation) else { return }
+            guard !Task.isCancelled, canUpdateWorkspace(from: generation) else { return }
             quotaStore.replace(pools)
             WorkspacePreferences.rememberSeenQuotaProviders(pools)
             onQuotaProvidersChanged?()
         } catch {
-            guard canUpdateWorkspace(from: generation) else { return }
+            guard !Task.isCancelled, canUpdateWorkspace(from: generation) else { return }
         }
         applyQuotaPlate()
     }
@@ -1113,10 +1110,11 @@ final class TouchBarWindowController: NSWindowController, NSWindowDelegate {
             sceneIsWorkspace: rootView.scene == .workspace
         )
         isHardwareSessionPaused = true
+        updateQuotaRefreshActivity()
         wakeTouchBarController.dismiss()
         updateFunctionKeyMonitoring()
         if rootView.scene == .workspace, !usesSoftwareWorkspace {
-            workspaceTouchBarController.dismiss()
+            workspaceTouchBarController?.dismiss()
         }
         switcherTouchBarController.dismiss()
         capture.shutdown()
@@ -1141,17 +1139,18 @@ final class TouchBarWindowController: NSWindowController, NSWindowDelegate {
         rootView.suppressesCapture = true
         capture.shutdown()
         wakeTouchBarController.dismiss()
-        workspaceTouchBarController.dismiss()
+        workspaceTouchBarController?.dismiss()
         switcherTouchBarController.dismiss()
         isHardwareSessionPaused = false
         if usesSoftwareWorkspace {
             if rootView.scene != .workspace {
-                enterSoftwareWorkspace(isLaunch: true)
+                enterSoftwareWorkspace()
             }
         } else if resumeToWorkspace && rootView.scene != .workspace {
             enterHardwareWorkspace(isLaunch: true)
         }
         resumeToWorkspace = false
         synchronizePhysicalTouchBar()
+        updateQuotaRefreshActivity()
     }
 }

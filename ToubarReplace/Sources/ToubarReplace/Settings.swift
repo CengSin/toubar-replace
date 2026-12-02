@@ -139,6 +139,134 @@ private final class SettingsDocumentView: NSView {
     override var isFlipped: Bool { true }
 }
 
+private final class SettingsGroupView: NSView {
+    override func draw(_ dirtyRect: NSRect) {
+        let outline = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 12, yRadius: 12)
+        NSColor.controlBackgroundColor.setFill()
+        outline.fill()
+        NSColor.separatorColor.setStroke()
+        outline.lineWidth = 0.5
+        outline.stroke()
+    }
+}
+
+@MainActor
+private final class SettingsPageController: NSViewController {
+    private let makeSections: () -> [NSView]
+    private let refresh: () -> Void
+
+    init(makeSections: @escaping () -> [NSView], refresh: @escaping () -> Void) {
+        self.makeSections = makeSections
+        self.refresh = refresh
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func loadView() {
+        let document = SettingsDocumentView()
+        document.translatesAutoresizingMaskIntoConstraints = false
+        let stack = SettingsForm.fullWidthStack(makeSections(), spacing: 24)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        document.addSubview(stack)
+
+        let scroll = NSScrollView()
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.drawsBackground = false
+        scroll.documentView = document
+        NSLayoutConstraint.activate([
+            document.topAnchor.constraint(equalTo: scroll.contentView.topAnchor),
+            document.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor),
+            document.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor),
+            stack.topAnchor.constraint(equalTo: document.topAnchor, constant: 24),
+            stack.leadingAnchor.constraint(equalTo: document.leadingAnchor, constant: 24),
+            stack.trailingAnchor.constraint(equalTo: document.trailingAnchor, constant: -24),
+            stack.bottomAnchor.constraint(equalTo: document.bottomAnchor, constant: -24),
+        ])
+        view = scroll
+    }
+
+    override func viewWillAppear() {
+        super.viewWillAppear()
+        refresh()
+    }
+}
+
+@MainActor
+private enum SettingsForm {
+    static func fullWidthStack(_ views: [NSView], spacing: CGFloat) -> NSStackView {
+        let stack = NSStackView(views: views)
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = spacing
+        for view in views {
+            view.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+        }
+        return stack
+    }
+
+    static func row(_ title: String, control: NSView) -> NSStackView {
+        let label = NSTextField(labelWithString: title)
+        let row = NSStackView()
+        row.orientation = .horizontal
+        row.alignment = .centerY
+        row.distribution = .gravityAreas
+        row.spacing = 12
+        row.addView(label, in: .leading)
+        row.addView(control, in: .trailing)
+        if let control = control as? NSControl { control.setAccessibilityLabel(title) }
+        return row
+    }
+
+    static func controls(_ views: [NSView]) -> NSStackView {
+        let stack = NSStackView(views: views)
+        stack.orientation = .horizontal
+        stack.alignment = .centerY
+        stack.spacing = 6
+        stack.setHuggingPriority(.required, for: .horizontal)
+        return stack
+    }
+
+    static func section(_ title: String, symbol: String, rows: [NSView]) -> NSStackView {
+        let icon = NSImageView(image: NSImage(systemSymbolName: symbol, accessibilityDescription: nil) ?? NSImage())
+        icon.symbolConfiguration = .init(pointSize: 15, weight: .medium)
+        icon.contentTintColor = .controlAccentColor
+        icon.setAccessibilityElement(false)
+        let heading = NSTextField(labelWithString: title)
+        heading.font = .systemFont(ofSize: 16, weight: .semibold)
+        let header = controls([icon, heading])
+        header.spacing = 8
+
+        var items = [NSView]()
+        for row in rows {
+            if !items.isEmpty {
+                let separator = NSBox()
+                separator.boxType = .separator
+                items.append(separator)
+            }
+            items.append(row)
+        }
+        let fields = fullWidthStack(items, spacing: 10)
+        let box = SettingsGroupView()
+        fields.translatesAutoresizingMaskIntoConstraints = false
+        box.addSubview(fields)
+        NSLayoutConstraint.activate([
+            fields.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: 14),
+            fields.trailingAnchor.constraint(equalTo: box.trailingAnchor, constant: -14),
+            fields.topAnchor.constraint(equalTo: box.topAnchor, constant: 12),
+            fields.bottomAnchor.constraint(equalTo: box.bottomAnchor, constant: -12),
+        ])
+        let section = NSStackView(views: [header, box])
+        section.orientation = .vertical
+        section.alignment = .leading
+        section.spacing = 9
+        box.widthAnchor.constraint(equalTo: section.widthAnchor).isActive = true
+        return section
+    }
+}
+
 @MainActor
 final class TouchBarSettingsWindowController: NSWindowController,
     NSWindowDelegate
@@ -158,6 +286,9 @@ final class TouchBarSettingsWindowController: NSWindowController,
     private let customAppsStack: NSStackView
     private let quotaProvidersStack: NSStackView
     private var quotaProviderChoices: [QuotaProviderChoice] = []
+    private var renderedProviders: [QuotaProviderChoice]?
+    private var renderedApps: [CustomWorkspaceApp]?
+    private var providerButtons: [NSButton] = []
     private let onPositionChanged: (TouchBarDisplayPosition) -> Void
     private let onCustomTopLeftChanged: (CGPoint) -> Void
     private let onWorkspaceFloatingSwitcherChanged: (Bool) -> Void
@@ -212,22 +343,11 @@ final class TouchBarSettingsWindowController: NSWindowController,
         self.onWindowClosed = onWindowClosed
         self.onDesktopThemeChanged = onDesktopThemeChanged
 
-        let contentView = SettingsDocumentView()
-        contentView.translatesAutoresizingMaskIntoConstraints = false
-        let titleLabel = NSTextField(labelWithString: "Touch Bar 镜像设置")
-        titleLabel.font = .systemFont(ofSize: 18, weight: .semibold)
-
-        let positionLabel = NSTextField(labelWithString: "展示位置")
         positionPopup.addItems(withTitles: TouchBarDisplayPosition.allCases.map(\.title))
         positionPopup.selectItem(
             at: TouchBarDisplayPosition.allCases.firstIndex(of: currentPosition) ?? 0
         )
 
-        let originLabel = NSTextField(labelWithString: "起始坐标")
-        let originXCaption = NSTextField(labelWithString: "X")
-        let originYCaption = NSTextField(labelWithString: "Y")
-        let originUnitLabel = NSTextField(labelWithString: "pt（窗口左上角）")
-        originUnitLabel.textColor = .secondaryLabelColor
         let originFormatter = NumberFormatter()
         originFormatter.allowsFloats = true
         originFormatter.minimumFractionDigits = 0
@@ -241,7 +361,6 @@ final class TouchBarSettingsWindowController: NSWindowController,
         originXField.doubleValue = currentCustomTopLeft.x
         originYField.doubleValue = currentCustomTopLeft.y
 
-        let switcherModeLabel = NSTextField(labelWithString: "Workspace 入口")
         switcherDisplayModePopup.addItems(
             withTitles: WorkspaceSwitcherDisplayMode.allCases.map(\.title)
         )
@@ -255,7 +374,7 @@ final class TouchBarSettingsWindowController: NSWindowController,
         switcherDisplayModePopup.isEnabled = false
         switcherDisplayModePopup.toolTip = "根据此 Mac 的 Touch Bar 硬件自动选择操作入口"
 
-        if TouchBarHardwareCapability.usesSoftwareWorkspace,
+        if currentMode == .floating,
             let touchBarItem = switcherDisplayModePopup.item(
                 at: WorkspaceSwitcherDisplayMode.allCases.firstIndex(of: .touchBar) ?? -1
             )
@@ -263,7 +382,6 @@ final class TouchBarSettingsWindowController: NSWindowController,
             touchBarItem.isEnabled = false
         }
 
-        let startupSceneLabel = NSTextField(labelWithString: "启动后进入")
         startupScenePopup.addItems(
             withTitles: WorkspaceStartupScene.allCases.map(\.title)
         )
@@ -273,9 +391,6 @@ final class TouchBarSettingsWindowController: NSWindowController,
             ) ?? 0
         )
 
-        let sizeLabel = NSTextField(labelWithString: "窗口像素")
-        let multiplicationLabel = NSTextField(labelWithString: "×")
-        let pixelsLabel = NSTextField(labelWithString: "px")
         let formatter = NumberFormatter()
         formatter.allowsFloats = false
         formatter.minimum = 1
@@ -299,21 +414,6 @@ final class TouchBarSettingsWindowController: NSWindowController,
         themePopup.toolTip = "烟晶使用静态半透明底色和单遍亮度抠像，不做实时模糊，资源占用接近经典黑"
         themePopup.identifier = NSUserInterfaceItemIdentifier("ToubarReplace.Settings.Theme")
         themePopup.setAccessibilityIdentifier("ToubarReplace.Settings.Theme")
-        let appearanceLabel = NSTextField(labelWithString: "外观")
-        appearanceLabel.widthAnchor.constraint(equalToConstant: 72).isActive = true
-        let themeRow = NSStackView(views: [appearanceLabel, themePopup])
-        themeRow.spacing = 12
-        themeRow.alignment = .centerY
-        if !DesktopThemePolicy.supportsGlass {
-            let hint = NSTextField(labelWithString: "液态玻璃需要 macOS 26 或更高版本")
-            hint.font = .systemFont(ofSize: 11)
-            hint.textColor = .secondaryLabelColor
-            themeRow.addArrangedSubview(hint)
-        }
-
-        let quotaSectionLabel = NSTextField(labelWithString: "用量订阅")
-        quotaSectionLabel.font = .systemFont(ofSize: 13, weight: .semibold)
-        let quotaDisplayStyleLabel = NSTextField(labelWithString: "额度样式")
         quotaDisplayStylePopup.addItems(
             withTitles: QuotaMetricDisplayStyle.allCases.map(\.title)
         )
@@ -323,143 +423,27 @@ final class TouchBarSettingsWindowController: NSWindowController,
                 of: currentQuotaStyle
             ) ?? 0
         )
-        quotaProvidersStack.orientation = .vertical
-        quotaProvidersStack.alignment = .leading
-        quotaProvidersStack.spacing = 6
-        quotaProvidersStack.translatesAutoresizingMaskIntoConstraints = false
-
-        let customAppsSectionLabel = NSTextField(labelWithString: "自定义 App")
-        customAppsSectionLabel.font = .systemFont(ofSize: 13, weight: .semibold)
-        customAppsStack.orientation = .vertical
-        customAppsStack.alignment = .leading
-        customAppsStack.spacing = 8
-        customAppsStack.translatesAutoresizingMaskIntoConstraints = false
-
-        let positionRow = NSStackView(views: [positionLabel, positionPopup])
-        positionRow.orientation = .horizontal
-        positionRow.spacing = 12
-        positionRow.alignment = .centerY
-
-        let originRow = NSStackView(
-            views: [
-                originLabel,
-                originXCaption,
-                originXField,
-                originYCaption,
-                originYField,
-                originUnitLabel,
-            ]
-        )
-        originRow.orientation = .horizontal
-        originRow.spacing = 8
-        originRow.alignment = .centerY
-
-        let switcherModeRow = NSStackView(views: [switcherModeLabel, switcherDisplayModePopup])
-        switcherModeRow.orientation = .horizontal
-        switcherModeRow.spacing = 12
-        switcherModeRow.alignment = .centerY
-
-        let startupSceneRow = NSStackView(
-            views: [startupSceneLabel, startupScenePopup]
-        )
-        startupSceneRow.orientation = .horizontal
-        startupSceneRow.spacing = 12
-        startupSceneRow.alignment = .centerY
-
-        let quotaDisplayStyleRow = NSStackView(
-            views: [quotaDisplayStyleLabel, quotaDisplayStylePopup]
-        )
-        quotaDisplayStyleRow.orientation = .horizontal
-        quotaDisplayStyleRow.spacing = 12
-        quotaDisplayStyleRow.alignment = .centerY
-
+        for stack in [customAppsStack, quotaProvidersStack] {
+            stack.orientation = .vertical
+            stack.alignment = .leading
+            stack.spacing = 10
+        }
+        for field in [widthField, heightField, originXField, originYField] {
+            field.font = .monospacedDigitSystemFont(ofSize: 13, weight: .regular)
+            field.widthAnchor.constraint(equalToConstant: 64).isActive = true
+        }
+        widthField.setAccessibilityLabel("窗口宽度（像素）")
+        heightField.setAccessibilityLabel("窗口高度（像素）")
+        originXField.setAccessibilityLabel("起始横坐标")
+        originYField.setAccessibilityLabel("起始纵坐标")
         quotaShareSlider.action = #selector(quotaShareChanged(_:))
         quotaShareSlider.isContinuous = true
         quotaShareSlider.setAccessibilityLabel("额度区域占比")
-        quotaShareSlider.widthAnchor.constraint(equalToConstant: 160).isActive = true
-        quotaShareLabel.font = .systemFont(ofSize: 11)
+        quotaShareSlider.widthAnchor.constraint(equalToConstant: 128).isActive = true
+        quotaShareLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
         quotaShareLabel.textColor = .secondaryLabelColor
-        let quotaShareRow = NSStackView(views: [
-            NSTextField(labelWithString: "区域比例"), quotaShareSlider, quotaShareLabel,
-        ])
-        quotaShareRow.spacing = 12
-        quotaShareRow.alignment = .centerY
 
-        let sizeRow = NSStackView(
-            views: [sizeLabel, widthField, multiplicationLabel, heightField, pixelsLabel]
-        )
-        sizeRow.orientation = .horizontal
-        sizeRow.spacing = 8
-        sizeRow.alignment = .centerY
-
-        let stack = NSStackView(
-            views: [
-                titleLabel,
-                positionRow,
-                originRow,
-                switcherModeRow,
-                startupSceneRow,
-                sizeRow,
-                themeRow,
-                quotaSectionLabel,
-                quotaDisplayStyleRow,
-                quotaShareRow,
-                quotaProvidersStack,
-                customAppsSectionLabel,
-                customAppsStack,
-            ]
-        )
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = 18
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        contentView.addSubview(stack)
-
-        NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 24),
-            stack.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -24),
-            stack.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 24),
-            stack.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -24),
-            positionLabel.widthAnchor.constraint(equalToConstant: 72),
-            originLabel.widthAnchor.constraint(equalToConstant: 72),
-            switcherModeLabel.widthAnchor.constraint(equalToConstant: 72),
-            startupSceneLabel.widthAnchor.constraint(equalToConstant: 72),
-            quotaDisplayStyleLabel.widthAnchor.constraint(equalToConstant: 72),
-            sizeLabel.widthAnchor.constraint(equalToConstant: 72),
-            positionPopup.widthAnchor.constraint(equalToConstant: 180),
-            switcherDisplayModePopup.widthAnchor.constraint(equalToConstant: 180),
-            startupScenePopup.widthAnchor.constraint(equalToConstant: 180),
-            quotaDisplayStylePopup.widthAnchor.constraint(equalToConstant: 180),
-            originXField.widthAnchor.constraint(equalToConstant: 70),
-            originYField.widthAnchor.constraint(equalToConstant: 70),
-            widthField.widthAnchor.constraint(equalToConstant: 90),
-            heightField.widthAnchor.constraint(equalToConstant: 70),
-            customAppsStack.widthAnchor.constraint(equalTo: stack.widthAnchor),
-            quotaProvidersStack.widthAnchor.constraint(equalTo: stack.widthAnchor),
-        ])
-
-        let initialContentRect = NSRect(x: 0, y: 0, width: 560, height: 720)
-        let scrollView = NSScrollView(frame: initialContentRect)
-        scrollView.hasVerticalScroller = true
-        scrollView.hasHorizontalScroller = false
-        scrollView.autohidesScrollers = true
-        scrollView.drawsBackground = false
-        scrollView.documentView = contentView
-        NSLayoutConstraint.activate([
-            contentView.leadingAnchor.constraint(
-                equalTo: scrollView.contentView.leadingAnchor
-            ),
-            contentView.topAnchor.constraint(
-                equalTo: scrollView.contentView.topAnchor
-            ),
-            contentView.widthAnchor.constraint(
-                equalTo: scrollView.contentView.widthAnchor
-            ),
-            contentView.heightAnchor.constraint(
-                greaterThanOrEqualTo: scrollView.contentView.heightAnchor
-            ),
-        ])
-
+        let initialContentRect = NSRect(x: 0, y: 0, width: 560, height: 510)
         let window = NSWindow(
             contentRect: initialContentRect,
             styleMask: [.titled, .closable, .resizable],
@@ -467,21 +451,39 @@ final class TouchBarSettingsWindowController: NSWindowController,
             defer: false
         )
         window.title = "ToubarReplace 设置"
-        window.contentView = scrollView
         window.isReleasedWhenClosed = false
         window.contentMinSize = NSSize(width: 480, height: 480)
-        let restoredFrame = window.setFrameUsingName(
-            TouchBarPreferences.settingsWindowAutosaveName
-        )
-        window.setFrameAutosaveName(
-            TouchBarPreferences.settingsWindowAutosaveName
-        )
-        if !restoredFrame {
-            window.center()
-        }
+        window.toolbarStyle = .preference
 
         super.init(window: window)
         window.delegate = self
+        let tabs = NSTabViewController()
+        tabs.tabStyle = .toolbar
+        tabs.transitionOptions = []
+        tabs.canPropagateSelectedChildViewControllerTitle = false
+        func addPage(_ id: String, _ title: String, symbol: String,
+                     sections: @escaping () -> [NSView], refresh: @escaping () -> Void = {}) {
+            let page = SettingsPageController(makeSections: sections, refresh: refresh)
+            let item = NSTabViewItem(viewController: page)
+            item.identifier = "ToubarReplace.Settings." + id
+            item.label = title
+            item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: title)
+            tabs.addTabViewItem(item)
+        }
+        addPage("Display", "显示", symbol: "display") { [weak self] in self?.displaySections() ?? [] }
+        addPage("Quota", "用量", symbol: "chart.bar.xaxis", sections: { [weak self] in self?.quotaSections() ?? [] },
+                refresh: { [weak self] in self?.refreshQuotaProviderRows() })
+        addPage("Apps", "应用", symbol: "square.grid.2x2", sections: { [weak self] in
+            guard let self else { return [] }
+            return [SettingsForm.section("固定应用", symbol: "pin", rows: [customAppsStack])]
+        }, refresh: { [weak self] in self?.rebuildCustomAppsRows() })
+        tabs.selectedTabViewItemIndex = 0
+        window.contentViewController = tabs
+        window.setContentSize(initialContentRect.size)
+        let restoredFrame = window.setFrameUsingName(TouchBarPreferences.settingsWindowAutosaveName)
+        window.setFrameAutosaveName(TouchBarPreferences.settingsWindowAutosaveName)
+        if !restoredFrame { window.center() }
+
         themePopup.target = self
         themePopup.action = #selector(themeChanged(_:))
         positionPopup.target = self
@@ -503,8 +505,49 @@ final class TouchBarSettingsWindowController: NSWindowController,
         heightField.target = self
         heightField.action = #selector(pixelSizeChanged(_:))
         updateCustomOriginFieldsEnabled(for: currentPosition)
-        rebuildCustomAppsRows()
-        reloadQuotaProviderRows(WorkspacePreferences.seenQuotaProviders)
+        quotaProviderChoices = WorkspacePreferences.seenQuotaProviders
+    }
+
+    private func displaySections() -> [NSView] {
+        let units = NSTextField(labelWithString: "pt（窗口左上角）")
+        units.textColor = .secondaryLabelColor
+        let origin = SettingsForm.controls([
+            NSTextField(labelWithString: "X"), originXField,
+            NSTextField(labelWithString: "Y"), originYField, units,
+        ])
+        let size = SettingsForm.controls([
+            widthField, NSTextField(labelWithString: "×"), heightField, NSTextField(labelWithString: "px"),
+        ])
+        var rows: [NSView] = [
+            SettingsForm.row("外观", control: themePopup),
+            SettingsForm.row("展示位置", control: positionPopup),
+            SettingsForm.row("起始坐标", control: origin),
+            SettingsForm.row("窗口像素", control: size),
+        ]
+        if !DesktopThemePolicy.supportsGlass {
+            let hint = NSTextField(wrappingLabelWithString: "液态玻璃需要 macOS 26 或更高版本")
+            hint.font = .systemFont(ofSize: 11)
+            hint.textColor = .secondaryLabelColor
+            rows.append(hint)
+        }
+        return [
+            SettingsForm.section("镜像窗口", symbol: "macwindow", rows: rows),
+            SettingsForm.section("启动与入口", symbol: "power", rows: [
+                SettingsForm.row("启动后进入", control: startupScenePopup),
+                SettingsForm.row("Workspace 入口", control: switcherDisplayModePopup),
+            ]),
+        ]
+    }
+
+    private func quotaSections() -> [NSView] {
+        let share = SettingsForm.controls([quotaShareSlider, quotaShareLabel])
+        return [
+            SettingsForm.section("工作区布局", symbol: "rectangle.split.2x1", rows: [
+                SettingsForm.row("额度样式", control: quotaDisplayStylePopup),
+                SettingsForm.row("区域比例", control: share),
+            ]),
+            SettingsForm.section("用量订阅", symbol: "chart.bar", rows: [quotaProvidersStack]),
+        ]
     }
 
     @objc private func themeChanged(_ sender: NSPopUpButton) {
@@ -525,15 +568,26 @@ final class TouchBarSettingsWindowController: NSWindowController,
     }
 
     func reloadCustomAppsRows() {
-        rebuildCustomAppsRows()
+        if customAppsStack.window != nil { rebuildCustomAppsRows() }
     }
 
     func reloadQuotaProviderRows(_ choices: [QuotaProviderChoice]) {
         quotaProviderChoices = choices
-        rebuildQuotaProviderRows()
+        if quotaProvidersStack.window != nil { refreshQuotaProviderRows() }
     }
 
-    private func rebuildQuotaProviderRows() {
+    private func refreshQuotaProviderRows() {
+        let hidden = WorkspacePreferences.hiddenQuotaProviderIDs
+        guard renderedProviders != quotaProviderChoices else {
+            for button in providerButtons {
+                guard let id = button.identifier?.rawValue else { continue }
+                let state: NSControl.StateValue = hidden.contains(id) ? .off : .on
+                if button.state != state { button.state = state }
+            }
+            return
+        }
+        renderedProviders = quotaProviderChoices
+        providerButtons.removeAll(keepingCapacity: true)
         for view in quotaProvidersStack.arrangedSubviews {
             quotaProvidersStack.removeArrangedSubview(view)
             view.removeFromSuperview()
@@ -578,12 +632,12 @@ final class TouchBarSettingsWindowController: NSWindowController,
 
         for choice in quotaProviderChoices {
             quotaProvidersStack.addArrangedSubview(
-                makeQuotaProviderRow(choice: choice)
+                makeQuotaProviderRow(choice: choice, visible: !hidden.contains(choice.id.rawValue))
             )
         }
     }
 
-    private func makeQuotaProviderRow(choice: QuotaProviderChoice) -> NSView {
+    private func makeQuotaProviderRow(choice: QuotaProviderChoice, visible: Bool) -> NSView {
         let iconView = NSImageView()
         iconView.imageScaling = .scaleProportionallyUpOrDown
         iconView.image = WorkspaceTouchBarStyle.providerIcon(for: choice.id)
@@ -595,9 +649,8 @@ final class TouchBarSettingsWindowController: NSWindowController,
             action: #selector(toggleQuotaProvider(_:))
         )
         check.identifier = NSUserInterfaceItemIdentifier(choice.id.rawValue)
-        check.state = WorkspacePreferences.isQuotaProviderVisible(choice.id)
-            ? .on
-            : .off
+        check.state = visible ? .on : .off
+        providerButtons.append(check)
         check.setContentCompressionResistancePriority(
             .defaultLow,
             for: .horizontal
@@ -628,7 +681,7 @@ final class TouchBarSettingsWindowController: NSWindowController,
     @objc
     private func showAllQuotaProviders() {
         WorkspacePreferences.hiddenQuotaProviderIDs = []
-        rebuildQuotaProviderRows()
+        refreshQuotaProviderRows()
         onQuotaVisibilityChanged()
     }
 
@@ -637,7 +690,7 @@ final class TouchBarSettingsWindowController: NSWindowController,
         WorkspacePreferences.hiddenQuotaProviderIDs = Set(
             quotaProviderChoices.map(\.id.rawValue)
         )
-        rebuildQuotaProviderRows()
+        refreshQuotaProviderRows()
         onQuotaVisibilityChanged()
     }
 
@@ -727,21 +780,21 @@ final class TouchBarSettingsWindowController: NSWindowController,
         let enabled = position.usesCustomTopLeft
         originXField.isEnabled = enabled
         originYField.isEnabled = enabled
-        originXField.alphaValue = enabled ? 1 : 0.5
-        originYField.alphaValue = enabled ? 1 : 0.5
     }
 
     private func rebuildCustomAppsRows() {
+        let apps = WorkspacePreferences.customApps
+        guard renderedApps != apps else { return }
+        renderedApps = apps
         for view in customAppsStack.arrangedSubviews {
             customAppsStack.removeArrangedSubview(view)
             view.removeFromSuperview()
         }
 
-        let apps = WorkspacePreferences.customApps
         for (index, app) in apps.enumerated() {
-            customAppsStack.addArrangedSubview(
-                makeCustomAppRow(app: app, index: index)
-            )
+            let row = makeCustomAppRow(app: app, index: index)
+            customAppsStack.addArrangedSubview(row)
+            row.widthAnchor.constraint(equalTo: customAppsStack.widthAnchor).isActive = true
         }
 
         if apps.count < CustomWorkspaceAppList.maxCount {
@@ -782,6 +835,7 @@ final class TouchBarSettingsWindowController: NSWindowController,
 
         let nameLabel = NSTextField(labelWithString: app.displayName)
         nameLabel.lineBreakMode = .byTruncatingTail
+        nameLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
         nameLabel.setContentCompressionResistancePriority(
             .defaultLow,
             for: .horizontal

@@ -877,25 +877,28 @@ enum ToubarReplaceSmokeTest {
                 height: 30
             )
         )
-        appsView.display(
-            apps: [
-                CustomWorkspaceApp(
-                    bundleIdentifier: "com.apple.finder",
-                    applicationPath: "/System/Library/CoreServices/Finder.app",
-                    displayName: "Finder"
-                ),
-                CustomWorkspaceApp(
-                    bundleIdentifier: "com.apple.Safari",
-                    applicationPath: "/Applications/Safari.app",
-                    displayName: "Safari"
-                ),
-                CustomWorkspaceApp(
-                    bundleIdentifier: "com.apple.TextEdit",
-                    applicationPath: "/System/Applications/TextEdit.app",
-                    displayName: "TextEdit"
-                ),
-            ]
-        )
+        let fixtureApps = [
+            CustomWorkspaceApp(
+                bundleIdentifier: "com.apple.finder",
+                applicationPath: "/System/Library/CoreServices/Finder.app",
+                displayName: "Finder"
+            ),
+            CustomWorkspaceApp(
+                bundleIdentifier: "com.apple.Safari",
+                applicationPath: "/Applications/Safari.app",
+                displayName: "Safari"
+            ),
+            CustomWorkspaceApp(
+                bundleIdentifier: "com.apple.TextEdit",
+                applicationPath: "/System/Applications/TextEdit.app",
+                displayName: "TextEdit"
+            ),
+        ]
+        appsView.display(apps: fixtureApps)
+        let previousButtons = appsView.subviews
+        appsView.display(apps: fixtureApps)
+        expect(previousButtons.elementsEqual(appsView.subviews, by: { $0 === $1 }),
+               "reapplying an unchanged app list must preserve its buttons", failures: &failures)
         appsView.layoutSubtreeIfNeeded()
         for width: CGFloat in [180, 300, 600] {
             appsView.frame.size.width = width

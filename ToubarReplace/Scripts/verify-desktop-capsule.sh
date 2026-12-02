@@ -9,20 +9,30 @@ export CLANG_MODULE_CACHE_PATH="$cache_root/clang-module-cache"
 export SWIFTPM_MODULECACHE_OVERRIDE="$cache_root/swiftpm-module-cache"
 export SDKROOT="${SDKROOT:-$(xcrun --sdk macosx --show-sdk-path)}"
 
-swift build --disable-sandbox
-build_dir="$(swift build --disable-sandbox --show-bin-path)"
+probe=verify-desktop-capsule
+config=debug
 validation_dir="$root_dir/.build/capsule-validation"
+swift_flags=()
+if [[ "${1:-}" == "--idle" ]]; then
+  probe=verify-desktop-idle
+  config=release
+  validation_dir="$root_dir/.build/verify-desktop-idle"
+  swift_flags=(-O)
+fi
+swift build --disable-sandbox -c "$config"
+build_dir="$(swift build --disable-sandbox -c "$config" --show-bin-path)"
 app_dir="$validation_dir/CapsuleValidation.app"
 mkdir -p "$app_dir/Contents/MacOS"
 typeset -a sources
 sources=(Sources/ToubarReplace/*.swift)
 sources=("${(@)sources:#Sources/ToubarReplace/ToubarReplace.swift}")
-swiftc -parse-as-library -swift-version 6 -module-name ToubarReplace \
+sources=("${(@)sources:#*SmokeTest.swift}")
+swiftc "${swift_flags[@]}" -parse-as-library -swift-version 6 -module-name ToubarReplace \
   -I "$build_dir" \
   -Xcc "-fmodule-map-file=$build_dir/TouchBarPrivateAPI.build/module.modulemap" \
   -Xcc "-fmodule-map-file=$build_dir/MirrorFrameProcessing.build/module.modulemap" \
   "${sources[@]}" "$build_dir/ToubarReplace.build/DerivedSources/resource_bundle_accessor.swift" \
-  Scripts/verify-desktop-capsule.swift "$build_dir/TouchBarPrivateAPI.build/TouchBarPrivateAPI.m.o" \
+  "Scripts/$probe.swift" "$build_dir/TouchBarPrivateAPI.build/TouchBarPrivateAPI.m.o" \
   "$build_dir/MirrorFrameProcessing.build/MirrorFrameProcessing.c.o" \
   -o "$app_dir/Contents/MacOS/CapsuleValidation"
 cp Packaging/Info.plist "$app_dir/Contents/Info.plist"

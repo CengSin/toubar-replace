@@ -89,12 +89,14 @@ enum DesktopThemeSmokeTest {
         func check(_ condition: Bool, _ message: String) {
             if !condition { failures.append(message) }
         }
+        let root = TouchBarRootView(frame: NSRect(x: 0, y: 0, width: 500, height: 35))
+        let appearance: MirrorGlassAppearance =
+            root.surfaceView.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? .dark : .light
         guard let functionKeys = functionKeyFixture(), let workspaceCapture = chromeFixture(),
               let mirrorCapture = fixture(),
-              let composedKeys = MirrorGlassFrameRenderer().render(functionKeys) else {
+              let composedKeys = MirrorGlassFrameRenderer().render(functionKeys, appearance: appearance) else {
             return ["function key capture fixtures must render"]
         }
-        let root = TouchBarRootView(frame: NSRect(x: 0, y: 0, width: 500, height: 35))
         let expectedKeys = rgba(composedKeys)
         func waitForComposedKeys() async {
             for _ in 0..<100 {
@@ -244,6 +246,25 @@ enum DesktopThemeSmokeTest {
         returning.displayCapture(image: functionKeys)
         check(!returning.isWaitingForMirrorCapture && returning.surfaceView.latestOriginalFrame === functionKeys,
               "returning to mirror while Fn is held must accept function keys instead of rejecting them as stale Workspace")
+        let reentry = TouchBarRootView(frame: root.frame)
+        reentry.setScene(.workspace)
+        reentry.displayCapture(image: workspaceCapture)
+        reentry.setScene(.mirror)
+        reentry.apply(theme: .glass)
+        reentry.setFunctionKeyPressed(true)
+        reentry.setScene(.workspace)
+        if let delayedWorkspace = chromeFixture(horizontalOffset: 1) {
+            reentry.displayCapture(image: delayedWorkspace)
+            check(reentry.surfaceView.latestOriginalFrame !== delayedWorkspace && !reentry.workspaceView.isHidden,
+                  "reentering Workspace with Fn held must discard a reordered Workspace frame")
+        } else { check(false, "reordered Workspace fixture must render") }
+        reentry.displayCapture(image: functionKeys)
+        for _ in 0..<100 {
+            if reentry.showsFunctionKeyCapture { break }
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        check(reentry.showsFunctionKeyCapture && reentry.surfaceView.latestOriginalFrame === functionKeys,
+              "reentering with Fn held must reveal the first valid function row")
         return failures
     }
 

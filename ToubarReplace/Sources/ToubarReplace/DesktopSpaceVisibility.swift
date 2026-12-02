@@ -52,12 +52,12 @@ final class DesktopSpaceVisibilityMonitor {
         isRunning = true
         let center = NSWorkspace.shared.notificationCenter
         for name in [NSWorkspace.activeSpaceDidChangeNotification,
-                     NSWorkspace.didActivateApplicationNotification,
                      NSWorkspace.sessionDidBecomeActiveNotification,
                      NSWorkspace.screensDidWakeNotification,
                      NSWorkspace.didWakeNotification] {
             observe(name, center: center)
         }
+        observe(NSWorkspace.didActivateApplicationNotification, center: center, tracksTransition: false)
         observe(NSApplication.didChangeScreenParametersNotification, center: .default)
         refresh()
     }
@@ -71,10 +71,11 @@ final class DesktopSpaceVisibilityMonitor {
         policy = DesktopSpaceVisibilityPolicy()
     }
 
-    func refresh() {
+    func refresh(tracksTransition: Bool = true) {
         guard isRunning else { return }
-        refreshTask?.cancel()
         updateVisibility()
+        guard tracksTransition else { return }
+        refreshTask?.cancel()
         refreshTask = Task { @MainActor [weak self] in
             for delay in [150, 300, 450, 600] {
                 do { try await Task.sleep(for: .milliseconds(delay)) }
@@ -85,9 +86,9 @@ final class DesktopSpaceVisibilityMonitor {
         }
     }
 
-    private func observe(_ name: Notification.Name, center: NotificationCenter) {
+    private func observe(_ name: Notification.Name, center: NotificationCenter, tracksTransition: Bool = true) {
         let observer = center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-            Task { @MainActor [weak self] in self?.refresh() }
+            MainActor.assumeIsolated { self?.refresh(tracksTransition: tracksTransition) }
         }
         observers.append((center, observer))
     }

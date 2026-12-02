@@ -5,11 +5,10 @@ import Foundation
 final class TouchBarFunctionKeyMonitor {
     private let readFlags: () -> CGEventFlags
     private let onChange: (Bool) -> Void
-    private var timer: Timer?
+    private var releaseTimer: Timer?
+    private(set) var isMonitoring = false
     private(set) var isPressed = false
     var onStateChanged: ((Bool) -> Void)?
-
-    var isMonitoring: Bool { timer != nil }
 
     init(
         readFlags: @escaping () -> CGEventFlags = {
@@ -22,20 +21,13 @@ final class TouchBarFunctionKeyMonitor {
     }
 
     func start() {
-        if timer == nil {
-            let timer = Timer(timeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
-                MainActor.assumeIsolated { self?.refresh() }
-            }
-            timer.tolerance = 0.005
-            RunLoop.main.add(timer, forMode: .common)
-            self.timer = timer
-        }
+        guard !isMonitoring else { return }
+        isMonitoring = true
         refresh()
     }
 
     func stop() {
-        timer?.invalidate()
-        timer = nil
+        isMonitoring = false
         update(isPressed: false)
     }
 
@@ -47,6 +39,17 @@ final class TouchBarFunctionKeyMonitor {
     private func update(isPressed: Bool) {
         guard self.isPressed != isPressed else { return }
         self.isPressed = isPressed
+        if isPressed {
+            let timer = Timer(timeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.refresh() }
+            }
+            timer.tolerance = 0.005
+            RunLoop.main.add(timer, forMode: .common)
+            releaseTimer = timer
+        } else {
+            releaseTimer?.invalidate()
+            releaseTimer = nil
+        }
         onChange(isPressed)
         onStateChanged?(isPressed)
     }

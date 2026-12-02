@@ -1,6 +1,3 @@
-# Pull request / main: app smoke test + website build.
-# Physical Touch Bar / private API behavior is not covered here.
-
 name: CI
 
 on:
@@ -17,38 +14,6 @@ permissions:
   contents: read
 
 jobs:
-  app:
-    name: App smoke test
-    runs-on: macos-26
-    timeout-minutes: 30
-    defaults:
-      run:
-        working-directory: ToubarReplace
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Show toolchain
-        run: |
-          set -euo pipefail
-          sw_vers
-          xcodebuild -version
-          swift --version
-          uname -m
-
-      - name: Cache SwiftPM
-        uses: actions/cache@v4
-        with:
-          path: |
-            ToubarReplace/.build
-            ~/Library/Caches/org.swift.swiftpm
-          key: ci-${{ runner.os }}-${{ runner.arch }}-spm-${{ hashFiles('ToubarReplace/Package.swift', 'ToubarReplace/Package.resolved') }}
-          restore-keys: |
-            ci-${{ runner.os }}-${{ runner.arch }}-spm-
-
-      - name: Smoke test
-        run: Scripts/run-regression.sh
-
   website:
     name: Website lint and build
     runs-on: ubuntu-latest

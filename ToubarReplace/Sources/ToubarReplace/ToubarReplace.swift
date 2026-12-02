@@ -217,6 +217,7 @@ final class ToubarReplaceAppDelegate: NSObject, NSApplicationDelegate {
                 self?.windowController?.reloadQuotaVisibilityFromPreferences()
             },
             onWindowClosed: { [weak self] in
+                self?.settingsWindowController = nil
                 NSApp.setActivationPolicy(.accessory)
                 self?.windowController?.ensurePhysicalSwitcherPresented()
             },

@@ -1,5 +1,6 @@
 #include "MirrorFrameProcessing.h"
 #include <stdlib.h>
+#include <simd/simd.h>
 #include <string.h>
 
 struct TBRMirrorFrameProcessor {
@@ -8,7 +9,6 @@ struct TBRMirrorFrameProcessor {
     uint8_t *background;
     uint8_t *preserved;
     uint8_t *visited;
-    uint8_t *source;
     uint32_t *flood;
 };
 
@@ -47,7 +47,7 @@ void TBRMirrorFrameProcessorDestroy(TBRMirrorFrameProcessor *processor) {
 static bool reserve(TBRMirrorFrameProcessor *processor, size_t count) {
     if (processor->capacity == count) { return true; }
     size_t maskBytes = (count * 3 + 3) & ~(size_t)3;
-    uint8_t *storage = malloc(maskBytes + count * (sizeof(uint32_t) + 4));
+    uint8_t *storage = malloc(maskBytes + count * sizeof(uint32_t));
     if (storage == NULL) { return false; }
     free(processor->storage);
     processor->storage = storage;
@@ -56,7 +56,6 @@ static bool reserve(TBRMirrorFrameProcessor *processor, size_t count) {
     processor->preserved = storage + count;
     processor->visited = storage + count * 2;
     processor->flood = (uint32_t *)(storage + maskBytes);
-    processor->source = storage + maskBytes + count * sizeof(uint32_t);
     return true;
 }
 
@@ -131,6 +130,7 @@ static void preserveArtwork(TBRMirrorFrameProcessor *processor, const uint8_t *r
                             size_t width, size_t height) {
     size_t count = width * height;
     memset(processor->preserved, 0, count * 2);
+    bool hasArtwork = false;
     for (size_t index = 0; index < count; index++) {
         if (processor->visited[index] != 0 || !isColored(rgba + index * 4)) { continue; }
         size_t head = 0, tail = 0;
@@ -148,12 +148,14 @@ static void preserveArtwork(TBRMirrorFrameProcessor *processor, const uint8_t *r
             if ((size_t)y + 1 < height) { visitColor(processor, rgba, current + (uint32_t)width, &tail); }
         }
         if (tail < 4) { continue; }
+        hasArtwork = true;
         minX = maximum(0, minX - 2); maxX = minimum((int)width - 1, maxX + 2);
         minY = maximum(0, minY - 2); maxY = minimum((int)height - 1, maxY + 2);
         for (int y = minY; y <= maxY; y++) {
             memset(processor->preserved + (size_t)y * width + minX, 1, (size_t)(maxX - minX + 1));
         }
     }
+    if (!hasArtwork) { return; }
     size_t head = 0, tail = 0;
     for (size_t index = 0; index < count; index++) {
         if (processor->preserved[index] == 0
@@ -188,8 +190,17 @@ static void preserveArtwork(TBRMirrorFrameProcessor *processor, const uint8_t *r
 static void unmatteColorEdge(const TBRMirrorFrameProcessor *processor, const uint8_t *rgba,
                              size_t width, size_t height, size_t index, uint8_t *output) {
     const uint8_t *pixel = rgba + index * 4;
-    if (processor->visited[index] > 3 || isBackground(pixel, processor->background[index])) { return; }
+    if (isBackground(pixel, processor->background[index])) { return; }
     int x = (int)(index % width), y = (int)(index / width);
+    if (x >= 3 && (size_t)x + 4 < width && y >= 3 && (size_t)y + 3 < height) {
+        uint64_t interior = UINT64_MAX;
+        for (int row = y - 3; row <= y + 3; row++) {
+            uint64_t mask;
+            memcpy(&mask, processor->preserved + (size_t)row * width + x - 3, sizeof(mask));
+            interior &= mask;
+        }
+        if (interior == UINT64_C(0x0101010101010101)) { return; }
+    }
     int peak = maximum(pixel[0], maximum(pixel[1], pixel[2]));
     int closest = 100, base = 0;
     for (int row = maximum(0, y - 3); row <= minimum((int)height - 1, y + 3); row++) {
@@ -215,58 +226,71 @@ static void unmatteColorEdge(const TBRMirrorFrameProcessor *processor, const uin
     output[3] = (uint8_t)alpha;
 }
 
-static void measureEdgeDistance(TBRMirrorFrameProcessor *processor, const uint8_t *rgba,
-                                size_t width, size_t height) {
-    size_t count = width * height;
-    for (size_t index = 0; index < count; index++) {
-        int distance = processor->preserved[index] == 0
-            && isBackground(rgba + index * 4, processor->background[index]) ? 0 : 4;
-        if (index % width > 0) { distance = minimum(distance, processor->visited[index - 1] + 1); }
-        if (index >= width) { distance = minimum(distance, processor->visited[index - width] + 1); }
-        processor->visited[index] = (uint8_t)distance;
-    }
-    for (size_t position = count; position > 0; position--) {
-        size_t index = position - 1;
-        int distance = processor->visited[index];
-        if (index % width + 1 < width) { distance = minimum(distance, processor->visited[index + 1] + 1); }
-        if (index + width < count) { distance = minimum(distance, processor->visited[index + width] + 1); }
-        processor->visited[index] = (uint8_t)distance;
-    }
-}
-
-bool TBRMirrorFrameProcess(TBRMirrorFrameProcessor *processor, uint8_t *rgba,
-                          size_t width, size_t height, uint8_t foreground) {
+bool TBRMirrorFrameProcess(TBRMirrorFrameProcessor *processor, const uint8_t *source,
+                           uint8_t *output, size_t width, size_t height, uint8_t foreground) {
     if (width == 0 || height == 0 || width > 16384 || height > 4096
-        || width * height > UINT32_MAX || !reserve(processor, width * height)) { return false; }
-    inferBackground(processor, rgba, width, height);
-    preserveArtwork(processor, rgba, width, height);
-    measureEdgeDistance(processor, rgba, width, height);
-    memcpy(processor->source, rgba, width * height * 4);
+        || !reserve(processor, width * height)) { return false; }
+    inferBackground(processor, source, width, height);
+    preserveArtwork(processor, source, width, height);
     for (size_t index = 0; index < width * height; index++) {
-        uint8_t *pixel = rgba + index * 4;
-        if (pixel[3] != 255) { continue; }
-        if (processor->preserved[index] != 0) {
-            uint8_t edge[4] = {pixel[0], pixel[1], pixel[2], pixel[3]};
-            unmatteColorEdge(processor, processor->source, width, height, index, edge);
-            memcpy(pixel, edge, 4);
-        } else if (chroma(pixel) <= 16) {
+        const uint8_t *pixel = source + index * 4;
+        uint8_t *dest = output + index * 4;
+        if (pixel[3] == 255 && !processor->preserved[index] && chroma(pixel) <= 16) {
             int base = processor->background[index];
-            int alpha = minimum(255, maximum(0, (luminance(pixel) - base) * 255 / (255 - base)));
-            uint8_t value = (uint8_t)((foreground * alpha + 127) / 255);
-            pixel[0] = value; pixel[1] = value; pixel[2] = value; pixel[3] = (uint8_t)alpha;
+            int contrast = luminance(pixel) - base;
+            if (contrast <= 0) {
+                memset(dest, 0, 4);
+            } else {
+                int alpha = contrast * 255 / (255 - base);
+                uint8_t value = (uint8_t)((foreground * alpha + 127) / 255);
+                dest[0] = value; dest[1] = value; dest[2] = value; dest[3] = (uint8_t)alpha;
+            }
+        } else {
+            memcpy(dest, pixel, 4);
+            if (processor->preserved[index] && pixel[3] == 255) {
+                unmatteColorEdge(processor, source, width, height, index, dest);
+            }
         }
     }
     return true;
 }
 
+static void copyKeyedRow(const uint8_t *source, uint8_t *output, size_t width) {
+    while (width >= 4) {
+        simd_uint4 bgra;
+        memcpy(&bgra, source, sizeof(bgra));
+        simd_uint4 blue = bgra & 255;
+        simd_uint4 green = (bgra >> 8) & 255;
+        simd_uint4 red = (bgra >> 16) & 255;
+        simd_uint4 alpha = simd_max(red, simd_max(green, blue));
+        bgra = (bgra & 0x00ffffff) | (alpha << 24);
+        memcpy(output, &bgra, sizeof(bgra));
+        source += sizeof(bgra);
+        output += sizeof(bgra);
+        width -= 4;
+    }
+    for (size_t x = 0; x < width; x++, source += 4, output += 4) {
+        uint8_t blue = source[0], green = source[1], red = source[2];
+        output[0] = blue;
+        output[1] = green;
+        output[2] = red;
+        output[3] = (uint8_t)maximum(red, maximum(green, blue));
+    }
+}
+
+void TBRMirrorFrameCopyLuminanceKeyed(const uint8_t *source, uint8_t *output, size_t width,
+                                      size_t height, size_t bytesPerRow) {
+    if (width > bytesPerRow / 4) { return; }
+    for (size_t y = 0; y < height; y++) {
+        copyKeyedRow(source + y * bytesPerRow, output + y * width * 4, width);
+    }
+}
+
 void TBRMirrorFrameApplyLuminanceAlpha(uint8_t *pixels, size_t width, size_t height,
                                        size_t bytesPerRow) {
-    if (width == 0 || height == 0 || bytesPerRow < width * 4) { return; }
+    if (width > bytesPerRow / 4) { return; }
     for (size_t y = 0; y < height; y++) {
-        uint8_t *pixel = pixels + y * bytesPerRow;
-        for (size_t x = 0; x < width; x++, pixel += 4) {
-            uint8_t peak = pixel[0] > pixel[1] ? pixel[0] : pixel[1];
-            pixel[3] = peak > pixel[2] ? peak : pixel[2];
-        }
+        uint8_t *row = pixels + y * bytesPerRow;
+        copyKeyedRow(row, row, width);
     }
 }

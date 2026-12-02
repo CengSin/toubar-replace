@@ -5,29 +5,38 @@ import MirrorFrameProcessing
 struct TouchBarFrameSignature: Equatable {
     private let pixels: [UInt8]
 
-    init?(image: CGImage) {
-        var pixels = [UInt8](repeating: 0, count: 64 * 4 * 4)
-        let drew = pixels.withUnsafeMutableBytes { buffer in
-            guard let space = CGColorSpace(name: CGColorSpace.sRGB),
-                  let context = CGContext(data: buffer.baseAddress, width: 64, height: 4,
-                    bitsPerComponent: 8, bytesPerRow: 64 * 4, space: space,
-                    bitmapInfo: MirrorGlassFrameRenderer.bitmapInfo) else { return false }
-            context.interpolationQuality = .low
-            context.draw(image, in: CGRect(x: 0, y: 0, width: 64, height: 4))
-            return true
-        }
-        guard drew else { return nil }
-        self.pixels = pixels
+    @MainActor private static let context: CGContext? = {
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(data: nil, width: 64, height: 4,
+                  bitsPerComponent: 8, bytesPerRow: 64 * 4, space: space,
+                  bitmapInfo: MirrorGlassFrameRenderer.bitmapInfo) else { return nil }
+        context.interpolationQuality = .low
+        return context
+    }()
+
+    @MainActor init?(image: CGImage) {
+        guard let context = Self.context, let data = context.data else { return nil }
+        let rect = CGRect(x: 0, y: 0, width: 64, height: 4)
+        context.clear(rect)
+        context.draw(image, in: rect)
+        pixels = Array(UnsafeBufferPointer(start: data.assumingMemoryBound(to: UInt8.self), count: 64 * 4 * 4))
     }
 
     func resembles(_ other: Self) -> Bool {
         var matching = 0
+        var differing = 0
         for offset in stride(from: 0, to: pixels.count, by: 4) {
-            if (0..<3).allSatisfy({ abs(Int(pixels[offset + $0]) - Int(other.pixels[offset + $0])) <= 12 }) {
+            if abs(Int(pixels[offset]) - Int(other.pixels[offset])) <= 12
+                && abs(Int(pixels[offset + 1]) - Int(other.pixels[offset + 1])) <= 12
+                && abs(Int(pixels[offset + 2]) - Int(other.pixels[offset + 2])) <= 12 {
                 matching += 1
+                if matching >= 230 { return true }
+            } else {
+                differing += 1
+                if differing > 26 { return false }
             }
         }
-        return matching >= 230
+        return false
     }
 }
 
@@ -39,7 +48,7 @@ enum MirrorGlassAppearance: Sendable {
 }
 
 final class MirrorGlassFrameRenderer {
-    private var pixels: [UInt8] = []
+    private var inputContext: CGContext?
     private let processor = TBRMirrorFrameProcessorCreate()
     private let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
     static let bitmapInfo = CGBitmapInfo.byteOrder32Big.rawValue
@@ -54,19 +63,24 @@ final class MirrorGlassFrameRenderer {
         let height = image.height
         guard width > 0, height > 0, width <= 16_384, height <= 4_096,
               let processor else { return nil }
-        let count = width * height * 4
-        if pixels.count != count { pixels = [UInt8](repeating: 0, count: count) }
-        let rendered = pixels.withUnsafeMutableBytes { buffer -> Bool in
-            guard let context = CGContext(
-                data: buffer.baseAddress, width: width, height: height,
-                bitsPerComponent: 8, bytesPerRow: width * 4,
-                space: colorSpace, bitmapInfo: Self.bitmapInfo
-            ), let address = buffer.bindMemory(to: UInt8.self).baseAddress else { return false }
-            context.setBlendMode(.copy)
-            context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
-            return TBRMirrorFrameProcess(processor, address, width, height, appearance.foreground)
+        if inputContext?.width != width || inputContext?.height != height {
+            inputContext = CGContext(data: nil, width: width, height: height,
+                                     bitsPerComponent: 8, bytesPerRow: width * 4,
+                                     space: colorSpace, bitmapInfo: Self.bitmapInfo)
+            inputContext?.setBlendMode(.copy)
         }
-        guard rendered, let provider = CGDataProvider(data: Data(pixels) as CFData) else { return nil }
+        let count = width * height * 4
+        guard let context = inputContext, let source = context.data,
+              let output = malloc(count) else { return nil }
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        guard TBRMirrorFrameProcess(processor, source.assumingMemoryBound(to: UInt8.self),
+                                    output.assumingMemoryBound(to: UInt8.self), width, height,
+                                    appearance.foreground),
+              let provider = CGDataProvider(dataInfo: nil, data: output, size: count,
+                  releaseData: { _, data, _ in free(UnsafeMutableRawPointer(mutating: data)) }) else {
+            free(output)
+            return nil
+        }
         return CGImage(width: width, height: height, bitsPerComponent: 8,
                        bitsPerPixel: 32, bytesPerRow: width * 4, space: colorSpace,
                        bitmapInfo: CGBitmapInfo(rawValue: Self.bitmapInfo), provider: provider,
@@ -93,7 +107,7 @@ final class MirrorGlassFramePipeline: @unchecked Sendable {
     private let lock = NSLock()
     private let queue = DispatchQueue(label: "com.toubarreplace.mirror-glass", qos: .userInteractive,
                                       autoreleaseFrequency: .workItem)
-    private let renderer = MirrorGlassFrameRenderer()
+    private var renderer: MirrorGlassFrameRenderer?
     private let onFrame: @MainActor @Sendable (CGImage, MirrorGlassFrameToken) -> Void
     private var pending: Work?
     private var running = false
@@ -117,6 +131,7 @@ final class MirrorGlassFramePipeline: @unchecked Sendable {
         lock.lock()
         pending = nil
         awaitingDelivery = nil
+        renderer = nil
         lock.unlock()
     }
 
@@ -144,11 +159,15 @@ final class MirrorGlassFramePipeline: @unchecked Sendable {
     private func process() {
         while true {
             lock.lock()
-            let work = pending
+            guard let work = pending else {
+                running = false
+                lock.unlock()
+                return
+            }
             pending = nil
-            if work == nil { running = false }
+            let renderer = self.renderer ?? MirrorGlassFrameRenderer()
+            self.renderer = renderer
             lock.unlock()
-            guard let work else { return }
             let rendered = autoreleasepool { renderer.render(work.image, appearance: work.appearance) }
             guard let frame = rendered else { continue }
             scheduleDelivery(frame, token: work.token)

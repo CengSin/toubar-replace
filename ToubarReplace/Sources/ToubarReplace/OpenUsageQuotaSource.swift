@@ -301,16 +301,21 @@ enum OpenUsageLimitsMapper {
 }
 
 enum OpenUsageDateParser {
+    private static let seconds = Date.ISO8601FormatStyle()
+    private static let subseconds = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
+
     static func date(from string: String?) -> Date? {
         guard let string, !string.isEmpty else { return nil }
-        let fractional = ISO8601DateFormatter()
-        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let date = fractional.date(from: string) {
-            return date
+        let hasFraction = string.contains(".")
+        let style = hasFraction ? subseconds : seconds
+        if let parsed = try? style.parse(string) { return parsed }
+        let legacy = ISO8601DateFormatter()
+        if hasFraction {
+            legacy.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            if let parsed = legacy.date(from: string) { return parsed }
+            legacy.formatOptions = [.withInternetDateTime]
         }
-        let basic = ISO8601DateFormatter()
-        basic.formatOptions = [.withInternetDateTime]
-        return basic.date(from: string)
+        return legacy.date(from: string)
     }
 }
 
@@ -329,8 +334,10 @@ enum OpenUsageQuotaReader {
         if let httpData = try? await fetchHTTP() {
             data = httpData
         } else {
+            try Task.checkCancellation()
             data = try await fetchCLI()
         }
+        try Task.checkCancellation()
         let envelope = try OpenUsageLimitsMapper.decodeEnvelope(from: data)
         return OpenUsageLimitsMapper.pools(from: envelope)
     }
@@ -352,41 +359,54 @@ enum OpenUsageQuotaReader {
         guard FileManager.default.isExecutableFile(atPath: helper.path) else {
             throw OpenUsageQuotaError.unavailable
         }
-        return try await withCheckedThrowingContinuation { continuation in
-            DispatchQueue.global(qos: .userInitiated).async {
-                let process = Process()
-                process.executableURL = helper
-                process.arguments = []
-                let stdout = Pipe()
-                process.standardOutput = stdout
-                process.standardError = FileHandle.nullDevice
-                do {
-                    try process.run()
-                } catch {
-                    continuation.resume(throwing: error)
-                    return
-                }
-                let timeout = DispatchTime.now() + .seconds(20)
-                let deadline = DispatchSource.makeTimerSource(
-                    queue: DispatchQueue.global(qos: .userInitiated)
-                )
-                deadline.schedule(deadline: timeout)
-                deadline.setEventHandler {
-                    if process.isRunning {
-                        process.terminate()
-                    }
-                }
-                deadline.resume()
-                let data = stdout.fileHandleForReading.readDataToEndOfFile()
-                process.waitUntilExit()
-                deadline.cancel()
-                try? stdout.fileHandleForReading.close()
-                if process.terminationStatus == 0, !data.isEmpty {
-                    continuation.resume(returning: data)
-                } else {
-                    continuation.resume(throwing: OpenUsageQuotaError.unavailable)
+        let request = OpenUsageHelperRequest(helper: helper)
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                DispatchQueue.global(qos: .utility).async {
+                    continuation.resume(with: Result { try request.read() })
                 }
             }
+        } onCancel: {
+            DispatchQueue.global(qos: .utility).async { request.cancel() }
         }
+    }
+}
+
+private final class OpenUsageHelperRequest: @unchecked Sendable {
+    private let lock = NSLock()
+    private let process = Process()
+    private let stdout = Pipe()
+    private var cancelled = false
+
+    init(helper: URL) {
+        process.executableURL = helper
+        process.standardOutput = stdout
+        process.standardError = FileHandle.nullDevice
+    }
+
+    func cancel() {
+        lock.withLock {
+            cancelled = true
+            if process.isRunning { process.terminate() }
+        }
+    }
+
+    func read() throws -> Data {
+        try lock.withLock {
+            guard !cancelled else { throw CancellationError() }
+            try process.run()
+        }
+        let timeout = DispatchSource.makeTimerSource(queue: .global(qos: .utility))
+        timeout.schedule(deadline: .now() + .seconds(20))
+        timeout.setEventHandler { [self] in cancel() }
+        timeout.activate()
+        defer { timeout.cancel() }
+        let data = stdout.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        if lock.withLock({ cancelled }) { throw CancellationError() }
+        guard process.terminationStatus == 0, !data.isEmpty else {
+            throw OpenUsageQuotaError.unavailable
+        }
+        return data
     }
 }

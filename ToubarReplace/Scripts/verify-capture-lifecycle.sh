@@ -22,6 +22,9 @@ xcrun swiftc -j1 -parse-as-library -module-name TouchBarCaptureLifecycleVerifier
     -I "$build_dir/TouchBarPrivateAPI.build" \
     -Xcc "-fmodule-map-file=$build_dir/TouchBarPrivateAPI.build/module.modulemap" \
     -Xcc -I -Xcc "$PACKAGE_DIR/Sources/TouchBarPrivateAPI/include" \
+    -I "$build_dir/MirrorFrameProcessing.build" \
+    -Xcc "-fmodule-map-file=$build_dir/MirrorFrameProcessing.build/module.modulemap" \
+    "$build_dir/MirrorFrameProcessing.build/MirrorFrameProcessing.c.o" \
     "$PACKAGE_DIR/Sources/ToubarReplace/TouchBarDisplayStream.swift" \
     "$PACKAGE_DIR/Sources/ToubarReplace/TouchBarCapture.swift" \
     "$SCRIPT_DIR/verify-capture-lifecycle.swift" \

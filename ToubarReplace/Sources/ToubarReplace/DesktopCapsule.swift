@@ -120,7 +120,7 @@ final class DesktopCapsuleButton: NSView {
 final class DesktopCapsuleView: NSView {
     let content: NSView
     private let contentContainer = NSView()
-    private let smokeMaterial = DesktopSmokeMaterialView(frame: .zero)
+    private var smokeMaterial: DesktopSmokeMaterialView?
     private(set) var isExpanded = false
     var expandedSize = DesktopCapsuleLayout.minimumSize
     var contentAcceptsMouseEvents = true
@@ -144,12 +144,14 @@ final class DesktopCapsuleView: NSView {
     func apply(theme: DesktopTheme) {
         layer?.backgroundColor = (theme.usesClearBackground ? NSColor.clear : .black).cgColor
         if theme == .smoke {
-            if smokeMaterial.superview !== self {
-                smokeMaterial.frame = bounds
+            if smokeMaterial == nil {
+                let smokeMaterial = DesktopSmokeMaterialView(frame: bounds)
+                self.smokeMaterial = smokeMaterial
                 addSubview(smokeMaterial, positioned: .below, relativeTo: contentContainer)
             }
-        } else if smokeMaterial.superview != nil {
+        } else if let smokeMaterial {
             smokeMaterial.removeFromSuperview()
+            self.smokeMaterial = nil
         }
         layer?.borderWidth = theme == .smoke ? 0.5 : 0
         layer?.borderColor = NSColor.white.withAlphaComponent(0.16).cgColor
@@ -168,7 +170,7 @@ final class DesktopCapsuleView: NSView {
     override func layout() {
         super.layout()
         layer?.cornerRadius = min(bounds.width, bounds.height) / 2
-        smokeMaterial.frame = bounds
+        smokeMaterial?.frame = bounds
         var contentFrame = DesktopCapsuleLayout.contentFrame(expandedSize: expandedSize)
         contentFrame.origin.y = bounds.midY - contentFrame.height / 2
         contentContainer.frame = contentFrame
@@ -188,10 +190,10 @@ final class DesktopCapsuleController {
     let view: DesktopCapsuleView
     private var width = DesktopCapsuleSpring(value: 1)
     private var height = DesktopCapsuleSpring(value: 1)
-    private var animationTimer: Timer?
+    private var displayLink: CADisplayLink?
     private var lastFrameTime: TimeInterval = 0
     private(set) var isExpanded = false
-    var isAnimating: Bool { animationTimer != nil || !width.isSettled || !height.isSettled }
+    var isAnimating: Bool { displayLink != nil || !width.isSettled || !height.isSettled }
     var onExpansionChanged: ((Bool) -> Void)?
     var onAnimationStarted: (() -> Void)?
     var onAnimationCompleted: (() -> Void)?
@@ -207,12 +209,19 @@ final class DesktopCapsuleController {
     }
 
     func stop() {
-        animationTimer?.invalidate()
-        animationTimer = nil
+        displayLink?.invalidate()
+        displayLink = nil
     }
 
     func configure(pixelSize: CGSize, backingScaleFactor: CGFloat) {
-        view.expandedSize = DesktopCapsuleLayout.expandedSize(pixelSize: pixelSize, backingScaleFactor: backingScaleFactor)
+        let size = DesktopCapsuleLayout.expandedSize(pixelSize: pixelSize, backingScaleFactor: backingScaleFactor)
+        guard view.expandedSize != size else {
+            if displayLink != nil && window?.screen == nil {
+                setExpanded(isExpanded, animated: false)
+            }
+            return
+        }
+        view.expandedSize = size
         view.needsLayout = true
         setExpanded(isExpanded)
     }
@@ -233,8 +242,8 @@ final class DesktopCapsuleController {
         let target = view.expandedSize
         if !expanded {
             window?.alphaValue = 0
-            animationTimer?.invalidate()
-            animationTimer = nil
+            displayLink?.invalidate()
+            displayLink = nil
             width.target = target.width
             height.target = target.height
             width.settle()
@@ -244,7 +253,7 @@ final class DesktopCapsuleController {
             if changed || wasAnimating { onAnimationCompleted?() }
             return
         }
-        let shouldAnimate = animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let shouldAnimate = animated && window?.screen != nil && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         if changed && shouldAnimate {
             width = DesktopCapsuleSpring(value: min(DesktopCapsuleLayout.initialRevealWidth, target.width))
             height = DesktopCapsuleSpring(value: target.height)
@@ -255,8 +264,8 @@ final class DesktopCapsuleController {
         if !shouldAnimate {
             width.settle()
             height.settle()
-            animationTimer?.invalidate()
-            animationTimer = nil
+            displayLink?.invalidate()
+            displayLink = nil
         }
         applyFrame()
         if let window, !window.isVisible { window.orderFrontRegardless() }
@@ -264,30 +273,29 @@ final class DesktopCapsuleController {
             window?.alphaValue = 1
             onExpansionChanged?(true)
         }
-        guard animationTimer == nil else { return }
+        guard displayLink == nil else { return }
         guard !width.isSettled || !height.isSettled else {
             if shouldNotifyCompletion { onAnimationCompleted?() }
             return
         }
         onAnimationStarted?()
-        lastFrameTime = ProcessInfo.processInfo.systemUptime
-        let timer = Timer(timeInterval: 1 / 60, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.advanceAnimation() }
-        }
-        RunLoop.main.add(timer, forMode: .common)
-        animationTimer = timer
+        guard let window else { return }
+        lastFrameTime = CACurrentMediaTime()
+        let link = window.displayLink(target: self, selector: #selector(advanceAnimation(_:)))
+        displayLink = link
+        link.add(to: .main, forMode: .common)
     }
 
-    private func advanceAnimation() {
-        let now = ProcessInfo.processInfo.systemUptime
-        let elapsed = min(now - lastFrameTime, 0.05)
+    @objc private func advanceAnimation(_ link: CADisplayLink) {
+        let now = link.targetTimestamp
+        let elapsed = max(now - lastFrameTime, 0)
         lastFrameTime = now
         width.advance(by: elapsed)
         height.advance(by: elapsed)
         applyFrame()
         if width.isSettled && height.isSettled {
-            animationTimer?.invalidate()
-            animationTimer = nil
+            displayLink?.invalidate()
+            displayLink = nil
             onAnimationCompleted?()
         }
     }
@@ -295,9 +303,9 @@ final class DesktopCapsuleController {
     private func applyFrame() {
         guard let window else { return }
         let size = CGSize(width: max(width.value, 1), height: max(height.value, 1))
-        window.setFrame(DesktopCapsuleLayout.frame(origin: window.frame.origin, size: size), display: true)
+        if window.frame.size != size {
+            window.setFrame(DesktopCapsuleLayout.frame(origin: window.frame.origin, size: size), display: false)
+        }
         view.updateReveal(width: size.width)
-        view.needsLayout = true
-        window.contentView?.layoutSubtreeIfNeeded()
     }
 }

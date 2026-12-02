@@ -1,4 +1,5 @@
 import AppKit
+import ImageIO
 import TouchBarPrivateAPI
 
 enum WorkspaceTouchBarLayout {
@@ -340,11 +341,11 @@ enum WorkspaceTouchBarStyle {
     }
 
     @MainActor
-    static var quotaValueFont: NSFont {
+    static let quotaValueFont: NSFont = {
         let base = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium)
         return base.fontDescriptor.withDesign(.rounded)
             .flatMap { NSFont(descriptor: $0, size: 11) } ?? base
-    }
+    }()
 
     @MainActor
     static var microFont: NSFont {
@@ -434,11 +435,17 @@ enum WorkspaceTouchBarStyle {
                     .appendingPathComponent("\(resourceName).png")
             )
         }
+        let options = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceThumbnailMaxPixelSize: Int(agentIconSize * 2),
+        ] as CFDictionary
         for candidate in candidates {
             guard let url = candidate,
-                FileManager.default.fileExists(atPath: url.path),
-                let image = NSImage(contentsOf: url)
+                  FileManager.default.fileExists(atPath: url.path),
+                  let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+                  let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, options)
             else { continue }
+            let image = NSImage(cgImage: thumbnail, size: NSSize(width: agentIconSize, height: agentIconSize))
             image.isTemplate = false
             bundledIcons[resourceName] = image
             return image
@@ -447,45 +454,43 @@ enum WorkspaceTouchBarStyle {
     }
 
     @MainActor
-    static func customAppIcon(for app: CustomWorkspaceApp) -> NSImage? {
-        let path = app.applicationPath
-        let sourceImage: NSImage?
-        if FileManager.default.fileExists(atPath: path) {
-            sourceImage = NSWorkspace.shared.icon(forFile: path)
-            sourceImage?.isTemplate = false
-        } else if let bundleIdentifier = app.bundleIdentifier,
-            let url = NSWorkspace.shared.urlForApplication(
-                withBundleIdentifier: bundleIdentifier
-            )
-        {
-            sourceImage = NSWorkspace.shared.icon(forFile: url.path)
-            sourceImage?.isTemplate = false
-        } else {
-            sourceImage = symbol(
-                named: "app.dashed",
-                accessibilityDescription: app.displayName
-            )
-        }
-        return scaledIcon(from: sourceImage)
-    }
+    private static let appIcons: NSCache<NSURL, NSImage> = {
+        let cache = NSCache<NSURL, NSImage>()
+        cache.countLimit = CustomWorkspaceAppList.maxCount
+        return cache
+    }()
 
     @MainActor
-    private static func scaledIcon(from sourceImage: NSImage?) -> NSImage? {
-        guard let sourceImage else { return nil }
-        let targetSize = NSSize(width: agentIconSize, height: agentIconSize)
-        let icon = NSImage(size: targetSize, flipped: false) { rect in
-            NSGraphicsContext.current?.imageInterpolation = .high
-            sourceImage.draw(
-                in: rect,
-                from: .zero,
-                operation: .sourceOver,
-                fraction: 1,
-                respectFlipped: true,
-                hints: [.interpolation: NSImageInterpolation.high]
-            )
-            return true
+    static func customAppIcon(for app: CustomWorkspaceApp) -> NSImage? {
+        let url: URL?
+        if FileManager.default.fileExists(atPath: app.applicationPath) {
+            url = app.applicationURL
+        } else {
+            url = app.bundleIdentifier.flatMap { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) }
         }
-        icon.isTemplate = sourceImage.isTemplate
+        guard let url else {
+            return NSImage(systemSymbolName: "app.dashed", accessibilityDescription: app.displayName)?
+                .withSymbolConfiguration(.init(pointSize: agentIconSize, weight: .medium))
+        }
+        let key = (url as NSURL).fileReferenceURL() ?? url
+        if let icon = appIcons.object(forKey: key as NSURL) { return icon }
+        let source = NSWorkspace.shared.icon(forFile: url.path)
+        let pixels = Int(agentIconSize * 2)
+        guard let bitmap = NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: pixels, pixelsHigh: pixels,
+            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+            colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
+        ), let context = NSGraphicsContext(bitmapImageRep: bitmap) else { return source }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = context
+        context.imageInterpolation = .high
+        source.draw(in: NSRect(x: 0, y: 0, width: pixels, height: pixels),
+                    from: .zero, operation: .copy, fraction: 1)
+        NSGraphicsContext.restoreGraphicsState()
+        bitmap.size = NSSize(width: agentIconSize, height: agentIconSize)
+        let icon = NSImage(size: bitmap.size)
+        icon.addRepresentation(bitmap)
+        appIcons.setObject(icon, forKey: key as NSURL)
         return icon
     }
 
@@ -789,6 +794,7 @@ final class WorkspaceCustomAppsView: NSView {
     private var desktopTheme: DesktopTheme = .black
 
     func setDesktopTheme(_ theme: DesktopTheme) {
+        guard desktopTheme != theme else { return }
         desktopTheme = theme
         ([emptyButton, settingsButton] + iconButtons).forEach { $0.desktopTheme = theme }
     }
@@ -837,7 +843,9 @@ final class WorkspaceCustomAppsView: NSView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     func display(apps: [CustomWorkspaceApp]) {
-        self.apps = CustomWorkspaceAppList.normalized(apps)
+        let normalized = CustomWorkspaceAppList.normalized(apps)
+        guard slotViews.isEmpty || self.apps != normalized else { return }
+        self.apps = normalized
         iconButtons.forEach { $0.removeFromSuperview() }
         iconButtons.removeAll()
 
@@ -860,7 +868,6 @@ final class WorkspaceCustomAppsView: NSView {
         }
         needsLayout = true
         superview?.needsLayout = true
-        setDesktopTheme(desktopTheme)
     }
 
     var slotFramesForValidation: [NSRect] { slotViews.map(\.frame) }
@@ -898,6 +905,7 @@ final class WorkspaceCustomAppsView: NSView {
         button.imageScaling = .scaleProportionallyDown
         button.image = WorkspaceTouchBarStyle.customAppIcon(for: app)
         button.contentTintColor = nil
+        button.desktopTheme = desktopTheme
         button.toolTip = "打开 \(app.displayName)"
         button.setAccessibilityLabel(app.displayName)
         button.tag = index
@@ -920,9 +928,7 @@ final class WorkspaceCustomAppsView: NSView {
 @MainActor
 final class QuotaVerticalBarView: NSView {
     var desktopTheme: DesktopTheme = .black
-    private let track = NSView()
-    private let fill = NSView()
-    private let valueLabel = NSTextField(labelWithString: "")
+    private var valueLabel: NSTextField?
     private let caption = NSTextField(labelWithString: "")
     private var metric = QuotaBarMetric(
         ratio: nil,
@@ -931,33 +937,11 @@ final class QuotaVerticalBarView: NSView {
         isHighlighted: false
     )
     private var fillColor = NSColor.white
-    private var style: QuotaMetricDisplayStyle = .bars
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
-        track.wantsLayer = true
-        track.layer?.cornerRadius = 2
-        track.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.14).cgColor
-        addSubview(track)
-        fill.wantsLayer = true
-        fill.layer?.cornerRadius = 2
-        track.addSubview(fill)
-        valueLabel.font = WorkspaceTouchBarStyle.quotaValueFont
-        valueLabel.textColor = WorkspaceTouchBarStyle.primaryTextColor
-        valueLabel.isBezeled = false
-        valueLabel.drawsBackground = false
-        valueLabel.isEditable = false
-        valueLabel.isSelectable = false
-        valueLabel.alignment = .center
-        valueLabel.lineBreakMode = .byClipping
-        valueLabel.isHidden = true
-        addSubview(valueLabel)
         caption.font = WorkspaceTouchBarStyle.microFont
         caption.textColor = WorkspaceTouchBarStyle.secondaryTextColor
-        caption.isBezeled = false
-        caption.drawsBackground = false
-        caption.isEditable = false
-        caption.isSelectable = false
         caption.alignment = .center
         caption.lineBreakMode = .byClipping
         addSubview(caption)
@@ -976,92 +960,76 @@ final class QuotaVerticalBarView: NSView {
     ) {
         self.metric = metric
         self.fillColor = fillColor
-        self.style = style
         caption.stringValue = metric.caption
-        track.layer?.backgroundColor = (desktopTheme == .glass ? NSColor.labelColor : .white)
-            .withAlphaComponent(0.14).cgColor
-        caption.textColor = metric.isHighlighted
-            ? WorkspaceTouchBarStyle.amberAccent
-            : (desktopTheme == .glass ? .secondaryLabelColor : WorkspaceTouchBarStyle.secondaryTextColor)
-        valueLabel.stringValue = metric.valueText
-        valueLabel.textColor = metric.isHighlighted
-            ? WorkspaceTouchBarStyle.amberAccent
-            : (metric.valueText != "—" ? (textColor ?? fillColor)
-               : (desktopTheme == .glass ? .secondaryLabelColor : WorkspaceTouchBarStyle.secondaryTextColor))
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.alignment = .center
-        let text = NSMutableAttributedString(string: metric.valueText, attributes: [
-            .paragraphStyle: paragraph,
-            .font: WorkspaceTouchBarStyle.quotaValueFont,
-            .foregroundColor: valueLabel.textColor ?? .white,
-        ])
-        for (index, character) in metric.valueText.utf16.enumerated() {
-            if character == 37 || character == 100 || character == 104 || character == 109 {
-                text.addAttributes([
-                    .font: NSFont.systemFont(ofSize: 9, weight: .regular),
-                    .foregroundColor: (valueLabel.textColor ?? .white).withAlphaComponent(0.7),
-                ], range: NSRange(location: index, length: 1))
+        let secondary = desktopTheme == .glass ? NSColor.secondaryLabelColor : WorkspaceTouchBarStyle.secondaryTextColor
+        caption.textColor = metric.isHighlighted ? WorkspaceTouchBarStyle.amberAccent : secondary
+        if style == .percent {
+            let label = valueLabel ?? NSTextField(labelWithString: "")
+            if valueLabel == nil {
+                label.alignment = .center
+                label.lineBreakMode = .byClipping
+                addSubview(label)
+                valueLabel = label
             }
+            let color = metric.isHighlighted ? WorkspaceTouchBarStyle.amberAccent
+                : (metric.valueText == "—" ? secondary : (textColor ?? fillColor))
+            label.attributedStringValue = formattedValue(metric.valueText, color: color)
+        } else {
+            valueLabel?.removeFromSuperview()
+            valueLabel = nil
         }
-        valueLabel.attributedStringValue = text
-        fill.layer?.backgroundColor = fillColor.cgColor
-        let showBars = style == .bars
-        track.isHidden = !showBars
-        fill.isHidden = !showBars
-        valueLabel.isHidden = showBars
+        needsDisplay = true
         needsLayout = true
     }
 
+    private func formattedValue(_ value: String, color: NSColor) -> NSAttributedString {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.alignment = .center
+        let text = NSMutableAttributedString(string: value, attributes: [
+            .paragraphStyle: paragraph,
+            .font: WorkspaceTouchBarStyle.quotaValueFont,
+            .foregroundColor: color,
+        ])
+        for (index, character) in value.utf16.enumerated() {
+            if character == 37 || character == 100 || character == 104 || character == 109 {
+                text.addAttributes([
+                    .font: NSFont.systemFont(ofSize: 9, weight: .regular),
+                    .foregroundColor: color.withAlphaComponent(0.7),
+                ], range: NSRange(location: index, length: 1))
+            }
+        }
+        return text
+    }
+
+    private static let captionHeight: CGFloat = 10
+
     override func layout() {
         super.layout()
-        let scale = window?.backingScaleFactor
-            ?? NSScreen.main?.backingScaleFactor
-            ?? 2
-        track.layer?.contentsScale = scale
-        fill.layer?.contentsScale = scale
-        guard bounds.width > 1, bounds.height > 1 else { return }
-
-        let captionHeight: CGFloat = 10
-        caption.frame = NSRect(
+        let captionHeight = Self.captionHeight
+        caption.frame = NSRect(x: 0, y: 0, width: bounds.width, height: captionHeight)
+        valueLabel?.frame = NSRect(
             x: 0,
-            y: 0,
-            width: bounds.width,
-            height: captionHeight
-        )
-        if style == .percent {
-            valueLabel.frame = NSRect(
-                x: 0,
-                y: captionHeight,
-                width: bounds.width,
-                height: max(bounds.height - captionHeight, 12)
-            )
-            return
-        }
-
-        let trackWidth: CGFloat = min(max(floor(bounds.width * 0.42), 6), 10)
-        let trackHeight = max(bounds.height - captionHeight - 1, 8)
-        let trackX = floor((bounds.width - trackWidth) / 2)
-        track.frame = NSRect(
-            x: trackX,
             y: captionHeight,
-            width: trackWidth,
-            height: trackHeight
+            width: bounds.width,
+            height: max(bounds.height - captionHeight, 12)
         )
-        let ratio = CGFloat(min(max(metric.ratio ?? 0, 0), 1))
-        let fillHeight: CGFloat
-        if metric.ratio == nil {
-            fillHeight = 2
-            fill.alphaValue = 0.28
-        } else {
-            fillHeight = max(floor(trackHeight * ratio), 2)
-            fill.alphaValue = 1
-        }
-        fill.frame = NSRect(
-            x: 0,
-            y: 0,
-            width: trackWidth,
-            height: fillHeight
-        )
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        guard valueLabel == nil, bounds.width > 1, bounds.height > 1 else { return }
+        let width = min(max(floor(bounds.width * 0.42), 6), 10)
+        let height = max(bounds.height - Self.captionHeight - 1, 8)
+        let track = NSRect(x: floor((bounds.width - width) / 2), y: Self.captionHeight,
+                           width: width, height: height)
+        let trackColor = desktopTheme == .glass ? NSColor.labelColor : .white
+        trackColor.withAlphaComponent(0.14).setFill()
+        NSBezierPath(roundedRect: track, xRadius: 2, yRadius: 2).fill()
+        var fill = track
+        let ratio = min(max(metric.ratio ?? 0, 0), 1)
+        fill.size.height = max(floor(height * ratio), 2)
+        (metric.ratio == nil ? fillColor.withAlphaComponent(0.28) : fillColor).setFill()
+        NSBezierPath(roundedRect: fill, xRadius: 2, yRadius: 2).fill()
     }
 }
 
@@ -1276,6 +1244,16 @@ final class QuotaPlateView: NSView {
     private var isLayingOut = false
     var onScrollStateChanged: ((QuotaScrollState) -> Void)? {
         didSet {
+            let clip = scrollView.contentView
+            if oldValue == nil, onScrollStateChanged != nil {
+                clip.postsBoundsChangedNotifications = true
+                NotificationCenter.default.addObserver(
+                    self, selector: #selector(scrollBoundsChanged(_:)),
+                    name: NSView.boundsDidChangeNotification, object: clip
+                )
+            } else if oldValue != nil, onScrollStateChanged == nil {
+                NotificationCenter.default.removeObserver(self, name: NSView.boundsDidChangeNotification, object: clip)
+            }
             lastPublishedScrollState = nil
             publishScrollState()
         }
@@ -1299,13 +1277,14 @@ final class QuotaPlateView: NSView {
         guard let state = mirroredScrollState, bounds.width > 1 else { return }
         let scale = bounds.width / state.viewportWidth
         let offset = min(max(state.offset * scale, 0), max(contentWidth - bounds.width, 0))
+        guard offset != scrollView.contentView.bounds.minX else { return }
         scrollView.contentView.scroll(to: NSPoint(x: offset, y: 0))
         scrollView.reflectScrolledClipView(scrollView.contentView)
     }
 
     private func publishScrollState() {
-        guard !isLayingOut, scrollView.contentView.bounds.width > 1,
-              let onScrollStateChanged else { return }
+        guard let onScrollStateChanged, !isLayingOut,
+              scrollView.contentView.bounds.width > 1 else { return }
         let viewportWidth = scrollView.contentView.bounds.width
         let state = QuotaScrollState(viewportWidth: viewportWidth, contentWidth: contentWidth,
             offset: min(max(scrollView.contentView.bounds.minX, 0), max(contentWidth - viewportWidth, 0)))
@@ -1347,9 +1326,6 @@ final class QuotaPlateView: NSView {
         scrollView.allowedTouchTypes = [.direct, .indirect]
         scrollView.contentView.drawsBackground = false
         scrollView.contentView.backgroundColor = .clear
-        scrollView.contentView.postsBoundsChangedNotifications = true
-        NotificationCenter.default.addObserver(self, selector: #selector(scrollBoundsChanged(_:)),
-            name: NSView.boundsDidChangeNotification, object: scrollView.contentView)
         documentView.wantsLayer = true
         scrollView.documentView = documentView
         addSubview(scrollView)
@@ -1455,14 +1431,14 @@ final class QuotaPlateView: NSView {
             )
             x += groupWidth * scale + spacing
         }
-        let maxOffset = max(contentWidth - bounds.width, 0)
-        scrollView.contentView.scroll(
-            to: NSPoint(
-                x: min(max(previousOffset, 0), maxOffset),
-                y: 0
-            )
-        )
-        applyMirroredScrollPosition()
+        if mirroredScrollState != nil {
+            applyMirroredScrollPosition()
+        } else {
+            let offset = min(max(previousOffset, 0), max(contentWidth - bounds.width, 0))
+            if scrollView.contentView.bounds.minX != offset {
+                scrollView.contentView.scroll(to: NSPoint(x: offset, y: 0))
+            }
+        }
     }
 }
 
@@ -1520,7 +1496,6 @@ final class WorkspaceTouchBarController: NSObject, NSTouchBarDelegate {
         quotaView: quotaPlate,
         customView: customAppsView
     )
-    private var customApps: [CustomWorkspaceApp] = []
     private var contentSizeConstraints: (
         minimum: NSLayoutConstraint, preferred: NSLayoutConstraint, maximum: NSLayoutConstraint
     )?
@@ -1580,8 +1555,6 @@ final class WorkspaceTouchBarController: NSObject, NSTouchBarDelegate {
             self?.onOpenCustomApp?(app)
         }
 
-        reloadCustomAppsFromPreferences()
-        showQuota(.empty)
     }
 
     func reloadRegionLayout() {
@@ -1589,8 +1562,7 @@ final class WorkspaceTouchBarController: NSObject, NSTouchBarDelegate {
     }
 
     func reloadCustomAppsFromPreferences() {
-        customApps = WorkspacePreferences.customApps
-        customAppsView.display(apps: customApps)
+        customAppsView.display(apps: WorkspacePreferences.customApps)
         contentView.setNeedsRegionLayout()
     }
 
@@ -1645,7 +1617,6 @@ final class WorkspaceTouchBarController: NSObject, NSTouchBarDelegate {
 
     func showQuota(_ state: QuotaBoardState) {
         quotaPlate.display(state)
-        contentView.setNeedsRegionLayout()
     }
 
     func touchBar(

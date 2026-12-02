@@ -180,7 +180,19 @@ final class WorkspaceBarView: NSView {
 @MainActor
 final class TouchBarRootView: NSView {
     let surfaceView: TouchBarSurfaceView
-    let workspaceView: WorkspaceBarView
+    private(set) var loadedWorkspaceView: WorkspaceBarView?
+    var configureWorkspaceView: ((WorkspaceBarView) -> Void)?
+    var workspaceView: WorkspaceBarView {
+        if let loadedWorkspaceView { return loadedWorkspaceView }
+        let view = WorkspaceBarView(frame: bounds)
+        view.autoresizingMask = [.width, .height]
+        view.isHidden = true
+        loadedWorkspaceView = view
+        addSubview(view, positioned: .below, relativeTo: transitionCoverView)
+        view.apply(theme: desktopTheme)
+        configureWorkspaceView?(view)
+        return view
+    }
 
     private let transitionCoverView = TouchBarSurfaceView(frame: .zero)
     private var transitionCoverTask: Task<Void, Never>?
@@ -192,6 +204,7 @@ final class TouchBarRootView: NSView {
     private var retainedMirrorSignature: TouchBarFrameSignature?
     private var workspaceCaptureSignature: TouchBarFrameSignature?
     private var lastWorkspaceFrameSignature: TouchBarFrameSignature?
+    private var unsignedWorkspaceFrame: CGImage?
     private var functionKeyFrameSignature: TouchBarFrameSignature?
     private var functionKeyOriginalFrame: CGImage?
     private var mirrorCaptureGuardUntil: ContinuousClock.Instant?
@@ -210,8 +223,14 @@ final class TouchBarRootView: NSView {
 
     func displayCapture(image: CGImage) {
         guard !suppressesCapture else { return }
-        if scene == .workspace && !showsWorkspaceFallback,
-           let signature = TouchBarFrameSignature(image: image) {
+        let tracksWorkspace = scene == .workspace && !showsWorkspaceFallback
+        if tracksWorkspace && !isFunctionKeyPressed && desktopTheme != .glass && functionKeyFrameSignature == nil {
+            unsignedWorkspaceFrame = image
+        } else if tracksWorkspace, let signature = TouchBarFrameSignature(image: image) {
+            if let unsignedWorkspaceFrame {
+                lastWorkspaceFrameSignature = TouchBarFrameSignature(image: unsignedWorkspaceFrame)
+                self.unsignedWorkspaceFrame = nil
+            }
             if isFunctionKeyPressed {
                 let isOldWorkspace = lastWorkspaceFrameSignature.map { signature.resembles($0) } == true
                 if desktopTheme == .glass && isOldWorkspace {
@@ -240,8 +259,8 @@ final class TouchBarRootView: NSView {
                 workspaceCaptureSignature = nil
                 mirrorCaptureGuardUntil = nil
             }
-            if let signature = TouchBarFrameSignature(image: image),
-               workspaceCaptureSignature.map({ signature.resembles($0) }) == true {
+            if let workspaceCaptureSignature, let signature = TouchBarFrameSignature(image: image),
+               signature.resembles(workspaceCaptureSignature) {
                 deferGuardedMirrorCapture(image)
                 return
             }
@@ -252,9 +271,10 @@ final class TouchBarRootView: NSView {
                 return
             }
         }
+        let wasShowingDiagnostic = hasCaptureDiagnostic
         hasCaptureDiagnostic = false
         surfaceView.display(image: image)
-        updateContentVisibility()
+        if wasShowingDiagnostic { updateContentVisibility() }
     }
 
     func displayCapture(notice: TouchBarCaptureNotice) {
@@ -319,7 +339,7 @@ final class TouchBarRootView: NSView {
         layer?.backgroundColor = (theme.usesClearBackground ? NSColor.clear : .black).cgColor
         if theme != .smoke { surfaceView.alphaValue = 1 }
         surfaceView.apply(theme: theme)
-        workspaceView.apply(theme: theme)
+        loadedWorkspaceView?.apply(theme: theme)
         transitionCoverView.apply(theme: theme)
         if changed { retainedMirrorRendered = nil }
         if theme == .glass {
@@ -340,7 +360,6 @@ final class TouchBarRootView: NSView {
 
     override init(frame frameRect: NSRect) {
         surfaceView = TouchBarSurfaceView(frame: .zero)
-        workspaceView = WorkspaceBarView(frame: .zero)
         super.init(frame: frameRect)
         autoresizingMask = [.width, .height]
         wantsLayer = true
@@ -348,9 +367,6 @@ final class TouchBarRootView: NSView {
 
         surfaceView.autoresizingMask = [.width, .height]
         addSubview(surfaceView)
-        workspaceView.autoresizingMask = [.width, .height]
-        workspaceView.isHidden = true
-        addSubview(workspaceView)
 
         transitionCoverView.wantsLayer = true
         transitionCoverView.layer?.contentsGravity = .resizeAspect
@@ -376,7 +392,7 @@ final class TouchBarRootView: NSView {
         super.layout()
         let contentFrame = bounds
         surfaceView.frame = contentFrame
-        workspaceView.frame = contentFrame
+        loadedWorkspaceView?.frame = contentFrame
         transitionCoverView.frame = contentFrame
     }
 
@@ -455,6 +471,10 @@ final class TouchBarRootView: NSView {
             try? await Task.sleep(for: settle)
             guard !Task.isCancelled, let self else { return }
             guard !self.transitionCoverView.isHidden else { return }
+            guard fadeDuration > 0, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+                self.clearSceneTransitionCover()
+                return
+            }
             await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
                 NSAnimationContext.runAnimationGroup({ context in
                     context.duration = fadeDuration
@@ -476,11 +496,10 @@ final class TouchBarRootView: NSView {
     }
 
     func setScene(_ scene: BarScene) {
-        if self.scene != scene {
-            showsFunctionKeyCapture = false
-            if scene == .workspace && desktopTheme == .glass && !showsWorkspaceFallback {
-                surfaceView.setRenderingEnabled(false)
-            }
+        guard self.scene != scene else { return }
+        showsFunctionKeyCapture = false
+        if scene == .workspace && desktopTheme == .glass && !showsWorkspaceFallback {
+            surfaceView.setRenderingEnabled(false)
         }
         self.scene = scene
         updateContentVisibility()
@@ -489,10 +508,25 @@ final class TouchBarRootView: NSView {
                 ? retainedMirrorRendered : nil
             surfaceView.restoreFrame(original: retainedMirrorOriginal, rendered: rendered)
         }
+        if scene == .mirror {
+            retainedMirrorOriginal = nil
+            retainedMirrorRendered = nil
+            retainedMirrorAppearance = nil
+            retainedMirrorSignature = nil
+            if let unsignedWorkspaceFrame {
+                lastWorkspaceFrameSignature = TouchBarFrameSignature(image: unsignedWorkspaceFrame)
+                self.unsignedWorkspaceFrame = nil
+            }
+            if !isFunctionKeyPressed {
+                functionKeyOriginalFrame = nil
+                functionKeyFrameSignature = nil
+            }
+        }
     }
 
     func setWorkspaceFallbackVisible(_ visible: Bool) {
-        if showsWorkspaceFallback != visible { showsFunctionKeyCapture = false }
+        guard showsWorkspaceFallback != visible else { return }
+        showsFunctionKeyCapture = false
         showsWorkspaceFallback = visible
         updateContentVisibility()
     }
@@ -522,10 +556,11 @@ final class TouchBarRootView: NSView {
             && !showsFunctionKeyCapture
         let hasRetainedFunctionKeys = surfaceView.latestOriginalFrame != nil
             && surfaceView.latestOriginalFrame === functionKeyOriginalFrame
-        workspaceView.setMirrorsPhysicalQuotaScroll(showFallback && !showsWorkspaceFallback)
+        let desktopWorkspace = showFallback ? workspaceView : loadedWorkspaceView
+        desktopWorkspace?.setMirrorsPhysicalQuotaScroll(showFallback && !showsWorkspaceFallback)
         surfaceView.isHidden = showFallback
         surfaceView.setRenderingEnabled(!showFallback || preparesFunctionKeys,
             reprocessRetainedFrame: !preparesFunctionKeys || hasRetainedFunctionKeys)
-        workspaceView.isHidden = !showFallback
+        desktopWorkspace?.isHidden = !showFallback
     }
 }

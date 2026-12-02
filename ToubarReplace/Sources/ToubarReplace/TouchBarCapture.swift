@@ -6,6 +6,25 @@ import MirrorFrameProcessing
 import OSLog
 import TouchBarPrivateAPI
 
+enum MirrorSmokeFrameKeyer {
+    static func keyed(_ image: CGImage) -> CGImage? {
+        let width = image.width
+        let height = image.height
+        guard width > 0, height > 0, width <= 16_384, height <= 4_096,
+              let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(
+                data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                space: space,
+                bitmapInfo: CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue
+              ) else { return nil }
+        context.setBlendMode(.copy)
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        guard let pixels = context.data else { return nil }
+        TBRMirrorFrameApplyLuminanceAlpha(pixels.assumingMemoryBound(to: UInt8.self), width, height, context.bytesPerRow)
+        return context.makeImage()
+    }
+}
+
 enum ToubarReplaceAppInfo {
     static var version: String {
         Bundle.main.object(
@@ -222,6 +241,7 @@ final class TouchBarCapture: @unchecked Sendable {
     private var lastNotice: TouchBarCaptureNotice?
     private var consecutiveBlackFrames = 0
     private var firstBlankFrameAt: UInt64?
+    private var lastBlankDiagnosisAt: UInt64?
     private var hasReceivedStreamActivity = false
     private var hasLoggedFirstFrame = false
     private var keysLuminance = false
@@ -399,7 +419,7 @@ final class TouchBarCapture: @unchecked Sendable {
         guard let stream, stream.token.identifier == identifier else { return }
         self.stream = nil
         resetFrameDeliveryState()
-        imageContext?.clearCaches()
+        imageContext = nil
         debugTrace("display stream stopped")
         guard !stopped else { return }
         if stream.isStopping || stream.isSuspended {
@@ -424,6 +444,8 @@ final class TouchBarCapture: @unchecked Sendable {
             return
         }
 
+        if let lastBlankDiagnosisAt, timestamp - lastBlankDiagnosisAt < 1_000_000_000 { return }
+        lastBlankDiagnosisAt = timestamp
         if TouchBarSystemState.allowsEmptyContent(
             presentationMode: TouchBarSystemState.presentationMode
         ) {
@@ -457,6 +479,7 @@ final class TouchBarCapture: @unchecked Sendable {
         }
         consecutiveBlackFrames = 0
         firstBlankFrameAt = nil
+        lastBlankDiagnosisAt = nil
         deliver(image)
     }
 
@@ -487,7 +510,9 @@ final class TouchBarCapture: @unchecked Sendable {
         guard width > 0, height > 0 else { return .needsCoreImage }
         let baseAddress = IOSurfaceGetBaseAddress(surface)
         let bytesPerRow = IOSurfaceGetBytesPerRow(surface)
-        let bytesPerElement = max(IOSurfaceGetBytesPerElement(surface), 1)
+        let bytesPerElement = IOSurfaceGetBytesPerElement(surface)
+        guard bytesPerRow > 0, bytesPerElement > 0, width <= bytesPerRow / bytesPerElement,
+              height <= IOSurfaceGetAllocSize(surface) / bytesPerRow else { return .needsCoreImage }
         if Self.isNearlyBlack(baseAddress, width: width, height: height,
                               bytesPerRow: bytesPerRow, bytesPerElement: bytesPerElement) {
             return .blank
@@ -506,16 +531,17 @@ final class TouchBarCapture: @unchecked Sendable {
         let rowBytes = width * 4
         let size = rowBytes * height
         guard bytesPerRow >= rowBytes, let buffer = malloc(size) else { return nil }
-        if bytesPerRow == rowBytes {
+        let keyed = keysLuminance
+        if keyed {
+            TBRMirrorFrameCopyLuminanceKeyed(baseAddress.assumingMemoryBound(to: UInt8.self),
+                                             buffer.assumingMemoryBound(to: UInt8.self),
+                                             width, height, bytesPerRow)
+        } else if bytesPerRow == rowBytes {
             memcpy(buffer, baseAddress, size)
         } else {
             for row in 0..<height {
                 memcpy(buffer + row * rowBytes, baseAddress + row * bytesPerRow, rowBytes)
             }
-        }
-        let keyed = keysLuminance
-        if keyed {
-            TBRMirrorFrameApplyLuminanceAlpha(buffer.assumingMemoryBound(to: UInt8.self), width, height, rowBytes)
         }
         guard let provider = CGDataProvider(
             dataInfo: nil, data: buffer, size: size,
@@ -595,7 +621,7 @@ final class TouchBarCapture: @unchecked Sendable {
         guard self.stream?.token == token else { return }
         if result == .success {
             if !stream.isShuttingDown, stream.value.stopBehavior == .retainForReuse {
-                imageContext?.clearCaches()
+                imageContext = nil
                 self.stream?.isStopping = false
                 self.stream?.isSuspended = true
                 if !stopped, !retryScheduled { startStream(generation: generation) }
@@ -623,6 +649,7 @@ final class TouchBarCapture: @unchecked Sendable {
     private func resetFrameDeliveryState() {
         consecutiveBlackFrames = 0
         firstBlankFrameAt = nil
+        lastBlankDiagnosisAt = nil
         hasReceivedStreamActivity = false
     }
 

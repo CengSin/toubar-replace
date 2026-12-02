@@ -219,9 +219,10 @@ enum WorkspacePreferences {
         if migrated != hidden {
             hiddenQuotaProviderIDs = migrated
         }
-        seenQuotaProviders = pools.map {
+        let choices = pools.map {
             QuotaProviderChoice(id: $0.provider, title: $0.title)
         }
+        if choices != seenQuotaProviders { seenQuotaProviders = choices }
     }
 
     static func migratedHiddenQuotaProviderIDs(

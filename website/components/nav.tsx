@@ -1,86 +1,70 @@
 "use client";
 
+import Image from "next/image";
 import { List, X } from "@phosphor-icons/react";
-import { useEffect, useState } from "react";
-import { DownloadButton } from "@/components/download-button";
+import { useRef, useState } from "react";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { SITE } from "@/lib/site";
 
 const LINKS = [
   { href: "#workspace", label: "工作区" },
+  { href: "#desktop", label: "桌面体验" },
   { href: "#compat", label: "兼容" },
 ] as const;
 
 export function Nav() {
   const [open, setOpen] = useState(false);
-
-  useEffect(() => {
-    document.body.style.overflow = open ? "hidden" : "";
-    return () => {
-      document.body.style.overflow = "";
-    };
-  }, [open]);
+  const menuButton = useRef<HTMLButtonElement>(null);
 
   return (
-    <header className="pointer-events-none fixed inset-x-0 top-0 z-40 px-3 pt-3 md:px-6">
-      <div className="pointer-events-auto mx-auto flex h-14 max-w-[1400px] items-center gap-4 rounded-full glass-nav px-3 md:h-16 md:px-4">
-        <a
-          href="#top"
-          className="shrink-0 pl-2 text-[15px] font-medium tracking-tight text-ink"
-        >
-          Toubar<span className="text-accent">Replace</span>
+    <header
+      className="site-header"
+      onKeyDown={(event) => {
+        if (event.key === "Escape" && open) {
+          setOpen(false);
+          menuButton.current?.focus();
+        }
+      }}
+    >
+      <div className="shell header-layout">
+        <a href="#top" className="brand" onClick={() => setOpen(false)}>
+          <Image src="/icon.png" alt="" width={32} height={32} />
+          {SITE.name}
         </a>
-
-        <nav className="hidden flex-1 items-center justify-center gap-8 lg:flex">
-          {LINKS.map((item) => (
-            <a
-              key={item.href}
-              href={item.href}
-              className="text-[14px] text-muted transition-colors hover:text-ink"
-            >
-              {item.label}
-            </a>
+        <nav className="header-links" aria-label="主导航">
+          {LINKS.map(({ href, label }) => (
+            <a key={href} href={href}>{label}</a>
           ))}
         </nav>
-
-        <div className="ml-auto flex items-center gap-1">
+        <div className="header-actions">
           <ThemeToggle />
-          <span className="hidden lg:inline-flex">
-            <DownloadButton href={SITE.dmg}>
-              下载应用
-            </DownloadButton>
-          </span>
+          <a href="#download" className="button button-outline header-download" onClick={() => setOpen(false)}>
+            下载应用
+          </a>
           <button
+            ref={menuButton}
             type="button"
-            className="inline-flex size-9 items-center justify-center rounded-full text-ink lg:hidden"
+            className="icon-button menu-toggle"
+            aria-controls="mobile-navigation"
             aria-expanded={open}
             aria-label={open ? "关闭菜单" : "打开菜单"}
-            onClick={() => setOpen((v) => !v)}
+            onClick={() => setOpen(!open)}
           >
-            {open ? <X size={20} /> : <List size={20} />}
+            {open ? <X size={21} aria-hidden /> : <List size={21} aria-hidden />}
           </button>
         </div>
       </div>
-
-      {open ? (
-        <div className="pointer-events-auto mx-auto mt-2 max-w-[1400px] rounded-[22px] glass-nav p-5 lg:hidden">
-          <nav className="flex flex-col gap-1">
-            {LINKS.map((item) => (
-              <a
-                key={item.href}
-                href={item.href}
-                className="rounded-xl px-3 py-3 text-[16px] text-ink"
-                onClick={() => setOpen(false)}
-              >
-                {item.label}
-              </a>
-            ))}
-          </nav>
-          <DownloadButton href={SITE.dmg} className="mt-3 w-full">
-            下载应用
-          </DownloadButton>
-        </div>
-      ) : null}
+      <nav
+        id="mobile-navigation"
+        className="shell mobile-nav"
+        aria-label="移动端导航"
+        hidden={!open}
+      >
+        {LINKS.map(({ href, label }) => (
+          <a key={href} href={href} onClick={() => setOpen(false)}>{label}</a>
+        ))}
+        <a href="#download" className="mobile-download" onClick={() => setOpen(false)}>下载应用</a>
+      </nav>
     </header>
   );
 }

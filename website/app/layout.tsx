@@ -1,20 +1,6 @@
 import type { Metadata } from "next";
-import { Geist, Noto_Sans_SC } from "next/font/google";
 import "./globals.css";
-import { SITE } from "@/lib/site";
-
-const geistSans = Geist({
-  variable: "--font-geist-sans",
-  subsets: ["latin"],
-  display: "swap",
-});
-
-const noto = Noto_Sans_SC({
-  variable: "--font-noto",
-  subsets: ["latin"],
-  weight: ["400", "500", "700"],
-  display: "swap",
-});
+import { SITE, THEME_KEY } from "@/lib/site";
 
 const siteUrl = process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3000";
 
@@ -39,7 +25,7 @@ export const metadata: Metadata = {
         width: 1200,
         height: 630,
         type: "image/jpeg",
-        alt: `${SITE.name}：${SITE.tagline}`,
+        alt: `${SITE.name} · ${SITE.tagline}`,
       },
     ],
   },
@@ -51,7 +37,16 @@ export const metadata: Metadata = {
   },
 };
 
-const themeScript = `(function(){try{var t=localStorage.getItem("toubar-theme");if(t!=="light"&&t!=="dark"){t=window.matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";}document.documentElement.dataset.theme=t;}catch(e){document.documentElement.dataset.theme="dark";}})();`;
+const themeScript = `(() => {
+  const root = document.documentElement;
+  root.dataset.systemTheme = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+  try {
+    const theme = localStorage.getItem(${JSON.stringify(THEME_KEY)});
+    if (theme === "light" || theme === "dark") {
+      root.dataset.theme = theme;
+    }
+  } catch {}
+})();`;
 
 const jsonLd = {
   "@context": "https://schema.org",
@@ -69,11 +64,7 @@ const jsonLd = {
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    <html
-      lang="zh-CN"
-      className={`${geistSans.variable} ${noto.variable} h-full antialiased`}
-      suppressHydrationWarning
-    >
+    <html lang="zh-CN" suppressHydrationWarning>
       <head>
         <script dangerouslySetInnerHTML={{ __html: themeScript }} />
         <script
@@ -81,19 +72,8 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
           dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
         />
       </head>
-      <body className="min-h-full bg-bg font-sans text-ink">
-        <noscript>
-          <style
-            dangerouslySetInnerHTML={{
-              __html:
-                "[data-motion]{opacity:1!important;transform:none!important}",
-            }}
-          />
-        </noscript>
-        <a
-          href="#workspace"
-          className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-50 focus:rounded-full focus:bg-cta focus:px-4 focus:py-2 focus:text-cta-ink"
-        >
+      <body>
+        <a href="#content" className="skip-link">
           跳到内容
         </a>
         {children}

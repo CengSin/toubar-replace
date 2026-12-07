@@ -1,63 +1,65 @@
 "use client";
 
 import { Moon, Sun } from "@phosphor-icons/react";
-import { useCallback, useSyncExternalStore } from "react";
+import { useSyncExternalStore } from "react";
+import { THEME_KEY } from "@/lib/site";
 
-type Theme = "dark" | "light";
+const SYSTEM_THEME = "(prefers-color-scheme: dark)";
 
-const listeners = new Set<() => void>();
-
-function readTheme(): Theme {
-  if (typeof document === "undefined") return "dark";
-  const attr = document.documentElement.dataset.theme;
-  if (attr === "light" || attr === "dark") return attr;
-  return window.matchMedia("(prefers-color-scheme: dark)").matches
-    ? "dark"
-    : "light";
+function readTheme() {
+  const { theme, systemTheme } = document.documentElement.dataset;
+  return (theme ?? systemTheme) === "light" ? "light" : "dark";
 }
 
-function subscribe(onStoreChange: () => void) {
-  listeners.add(onStoreChange);
-  const media = window.matchMedia("(prefers-color-scheme: dark)");
-  media.addEventListener("change", onStoreChange);
-  window.addEventListener("storage", onStoreChange);
+function subscribe(onChange: () => void) {
+  const root = document.documentElement;
+  const observer = new MutationObserver(onChange);
+  observer.observe(root, { attributes: true, attributeFilter: ["data-theme", "data-system-theme"] });
+  const media = window.matchMedia(SYSTEM_THEME);
+
+  function syncSystemTheme() {
+    root.dataset.systemTheme = media.matches ? "dark" : "light";
+  }
+
+  syncSystemTheme();
+  media.addEventListener("change", syncSystemTheme);
+
+  function syncPreference(event: StorageEvent) {
+    if (event.key !== THEME_KEY && event.key !== null) return;
+    if (event.newValue === "dark" || event.newValue === "light") {
+      root.dataset.theme = event.newValue;
+    } else {
+      delete root.dataset.theme;
+    }
+  }
+
+  window.addEventListener("storage", syncPreference);
   return () => {
-    listeners.delete(onStoreChange);
-    media.removeEventListener("change", onStoreChange);
-    window.removeEventListener("storage", onStoreChange);
+    observer.disconnect();
+    media.removeEventListener("change", syncSystemTheme);
+    window.removeEventListener("storage", syncPreference);
   };
-}
-
-function emitThemeChange() {
-  for (const listener of listeners) listener();
 }
 
 export function ThemeToggle() {
   const theme = useSyncExternalStore(subscribe, readTheme, () => "dark");
 
-  const toggle = useCallback(() => {
-    const next: Theme = theme === "dark" ? "light" : "dark";
+  function toggle() {
+    const next = theme === "dark" ? "light" : "dark";
     document.documentElement.dataset.theme = next;
     try {
-      localStorage.setItem("toubar-theme", next);
-    } catch {
-      /* ignore */
-    }
-    emitThemeChange();
-  }, [theme]);
+      localStorage.setItem(THEME_KEY, next);
+    } catch {}
+  }
 
   return (
     <button
       type="button"
       onClick={toggle}
-      className="inline-flex size-9 items-center justify-center rounded-full text-ink/80 transition-colors hover:bg-ink/8 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+      className="icon-button"
       aria-label={theme === "dark" ? "切换到浅色模式" : "切换到深色模式"}
     >
-      {theme === "dark" ? (
-        <Sun size={18} weight="regular" />
-      ) : (
-        <Moon size={18} weight="regular" />
-      )}
+      {theme === "dark" ? <Sun size={19} aria-hidden /> : <Moon size={19} aria-hidden />}
     </button>
   );
 }

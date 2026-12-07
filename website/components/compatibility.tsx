@@ -1,32 +1,38 @@
-import { FadeIn } from "@/components/fade-in";
-import { WorkspaceShot } from "@/components/workspace-shot";
+import { CaretDown, Laptop, Monitor } from "@phosphor-icons/react/dist/ssr";
+import { SITE } from "@/lib/site";
 
 export function Compatibility() {
   return (
-    <section
-      id="compat"
-      className="scroll-mt-24 bg-bg px-6 py-24 md:px-12 md:py-32"
-    >
-      <div className="mx-auto grid max-w-[1400px] overflow-hidden rounded-[22px] ring-1 ring-line lg:grid-cols-2">
-        <FadeIn className="border-b border-line p-8 md:p-12 lg:border-b-0 lg:border-r">
-          <h2 className="text-2xl font-medium tracking-tight text-ink md:text-3xl">
-            物理 Touch Bar
-          </h2>
-          <p className="mt-3 max-w-[36ch] text-[15px] leading-relaxed text-muted">
-            带 Touch Bar 的 Intel Mac 上，Workspace 直接出现在物理栏上，桌面窗口镜像当前画面。
-          </p>
-          <WorkspaceShot className="mt-8" />
-        </FadeIn>
-        <FadeIn delay={0.08} className="bg-elev p-8 md:p-12">
-          <h2 className="text-2xl font-medium tracking-tight text-ink md:text-3xl">
-            每一台 Mac
-          </h2>
-          <p className="mt-3 max-w-[36ch] text-[15px] leading-relaxed text-muted">
-            没有物理栏时，同一条 Workspace 画在桌面上，可直接点。Apple Silicon 原生支持软件
-            Workspace。
-          </p>
-          <WorkspaceShot className="mt-8" />
-        </FadeIn>
+    <section id="compat" className="section compatibility">
+      <div className="shell">
+        <div className="section-heading">
+          <h2>有无 Touch Bar，都能用</h2>
+          <p>{SITE.mac}，支持 Intel 和 Apple Silicon。</p>
+        </div>
+        <div className="compatibility-grid">
+          <article>
+            <Laptop size={27} className="detail-icon" aria-hidden />
+            <h3>物理 Touch Bar</h3>
+            <p>点左侧网格键进入全宽工作台，点 Escape 槽的返回键回到镜像。硬件画面实时显示在桌面，鼠标可穿透浮窗。</p>
+          </article>
+          <article>
+            <Monitor size={27} className="detail-icon" aria-hidden />
+            <h3>桌面工作区</h3>
+            <p>没有物理栏时，从状态栏菜单切换到 Workspace。桌面条可以直接点击，照样查看额度和启动应用。</p>
+          </article>
+        </div>
+        <div className="help-list">
+          <details>
+            <summary>工作区没有显示额度？<CaretDown size={16} aria-hidden /></summary>
+            <p>
+              安装并运行本机 <a href={SITE.openUsage} className="text-link">OpenUsage</a>，再到「设置 → 用量」勾选订阅。打开工作区时立即读取，显示期间每 5 分钟刷新，隐藏或休眠时暂停。
+            </p>
+          </details>
+          <details>
+            <summary>镜像画面没有更新？<CaretDown size={16} aria-hidden /></summary>
+            <p>从菜单栏打开「Touch Bar 系统设置…」，检查触控栏内容与 Fn 行为。需要恢复 Control Strip 时，可在应用的「帮助…」查看操作指引。</p>
+          </details>
+        </div>
       </div>
     </section>
   );

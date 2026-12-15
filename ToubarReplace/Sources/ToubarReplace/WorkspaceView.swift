@@ -67,7 +67,7 @@ final class WorkspaceBarView: NSView {
         switcherButton.toolTip = "点击返回 Touch Bar 镜像"
         switcherButton.setAccessibilityLabel("返回 Touch Bar 镜像")
         addSubview(switcherButton)
-        collapseButton.setSymbol("chevron.down", label: "隐藏 ToubarReplace", tooltip: "使用 Touch Bar 隐藏键或状态栏菜单")
+        collapseButton.setSymbol("chevron.down", label: "隐藏 ToubarReplace", tooltip: "隐藏 ToubarReplace")
         collapseButton.onPress = { [weak self] in self?.onCollapse?() }
         addSubview(collapseButton)
 

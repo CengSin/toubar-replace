@@ -173,15 +173,12 @@ final class ToubarReplaceAppDelegate: NSObject, NSApplicationDelegate {
                 : .zero)
         let pixelSize = windowController?.mirrorPixelSize
             ?? TouchBarPreferences.mirrorPixelSize
-        let switcherFloats = windowController?.workspaceSwitcherFloats
-            ?? WorkspacePreferences.floatingSwitcher
         let startupScene = windowController?.workspaceStartupScene
             ?? WorkspacePreferences.startupScene
         return TouchBarSettingsWindowController(
             currentPosition: position,
             currentCustomTopLeft: customTopLeft,
             currentPixelSize: pixelSize,
-            currentWorkspaceSwitcherFloats: switcherFloats,
             currentWorkspaceStartupScene: startupScene,
             onPositionChanged: { [weak self] position in
                 self?.windowController?.setDisplayPosition(position)
@@ -191,9 +188,6 @@ final class ToubarReplaceAppDelegate: NSObject, NSApplicationDelegate {
             },
             onCustomTopLeftChanged: { [weak self] topLeft in
                 self?.windowController?.setCustomTopLeft(topLeft)
-            },
-            onWorkspaceFloatingSwitcherChanged: { [weak self] floats in
-                self?.windowController?.setWorkspaceSwitcherFloats(floats)
             },
             onWorkspaceStartupSceneChanged: { [weak self] scene in
                 self?.windowController?.setWorkspaceStartupScene(scene)
@@ -238,13 +232,13 @@ final class ToubarReplaceAppDelegate: NSObject, NSApplicationDelegate {
         alert.alertStyle = .informational
         alert.messageText = "ToubarReplace 帮助"
         alert.informativeText = """
-        Touch Bar 的显示内容与 Fn 行为，请在“系统设置 → 键盘 → 触控栏设置”中调整。
+        在状态栏菜单选择「切换 Touch Bar / Workspace」进入工作台，查看额度和启动应用。在「设置…」的「用量」和「应用」页管理订阅和固定应用。
 
-        如果镜像窗口显示 Touch Bar 错误，请打开“终端”并依次执行以下命令，随后等待几秒钟让显示流自动恢复：
+        如需调整触控栏内容或 Fn 键行为，请打开「Touch Bar 系统设置…」。
+
+        如果 Control Strip 按钮缺失，先检查系统触控栏布局。若需重置，请在终端依次执行以下命令。这会清除 Control Strip 的自定义布局并重启 ControlStrip。
 
         \(ToubarReplaceAppInfo.recoveryCommands)
-
-        这些命令会恢复 Control Strip 的默认布局并重启 ControlStrip。
         """
         alert.addButton(withTitle: "完成")
 

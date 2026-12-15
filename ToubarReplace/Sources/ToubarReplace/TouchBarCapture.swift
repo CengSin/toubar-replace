@@ -51,7 +51,7 @@ enum TouchBarCaptureError: LocalizedError, Equatable {
     var errorDescription: String? {
         switch self {
         case .streamUnavailable:
-            return "无法创建 Touch Bar 显示流；当前 macOS 可能已不支持此接口"
+            return "无法创建 Touch Bar 显示流"
         case let .streamStartFailed(code):
             return "Touch Bar 显示流启动失败（错误码 \(code)）"
         case let .streamStopFailed(code):
@@ -59,9 +59,9 @@ enum TouchBarCaptureError: LocalizedError, Equatable {
         case .invalidSurface:
             return "TouchBarServer 返回了无效画面"
         case .controlStripEmpty:
-            return "Control Strip 没有任何按钮；请先在系统设置中恢复默认布局"
+            return "Control Strip 按钮缺失，请查看状态栏菜单「帮助…」"
         case .blackFrame:
-            return "TouchBarServer 只返回黑画面；请重启 ControlStrip 和 TouchBarServer"
+            return "Touch Bar 画面全黑，请在「Touch Bar 系统设置…」检查显示内容"
         case .streamStopped:
             return "Touch Bar 显示流已中断，正在自动重连…"
         case .streamStartupTimedOut:
@@ -76,10 +76,7 @@ enum TouchBarCaptureNotice: Equatable {
     var description: String {
         switch self {
         case .contextualContentUnavailable:
-            return """
-            当前触控栏模式暂时没有可显示的内容
-            切换到支持触控栏的 App，或启用一个快速操作后会自动恢复
-            """
+            return "当前没有触控栏内容。请切换到支持 Touch Bar 的应用，或启用快速操作。"
         }
     }
 }

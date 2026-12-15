@@ -8,7 +8,7 @@ export function Desktop() {
         <div className="desktop-copy">
           <div className="section-heading">
             <h2>让触控栏来到桌面</h2>
-            <p>镜像真实 Touch Bar，保留系统 Control Strip。桌面浮窗支持经典黑、低功耗烟晶和液态玻璃。</p>
+            <p>镜像真实 Touch Bar，保留系统 Control Strip。桌面浮窗支持经典黑、烟晶和液态玻璃。</p>
           </div>
           <dl className="desktop-behaviors">
             <div>
@@ -16,7 +16,7 @@ export function Desktop() {
               <dd>进入全屏 Space 时隐藏，回到普通桌面时恢复原场景。</dd>
             </div>
             <div>
-              <dt><HandTap size={22} aria-hidden /> 轻触整条栏唤醒</dt>
+              <dt><HandTap size={22} aria-hidden /> 轻触任意位置唤醒</dt>
               <dd>隐藏后轻触物理 Touch Bar 任意位置，抬手即恢复。也可通过状态栏菜单显隐。</dd>
             </div>
             <div>

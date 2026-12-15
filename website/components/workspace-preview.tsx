@@ -4,8 +4,8 @@ import { useState } from "react";
 import { TouchBar, type QuotaDisplay } from "@/components/touch-bar";
 
 const STYLES = [
-  { id: "bars", label: "柱状" },
-  { id: "numbers", label: "数字" },
+  { id: "bars", label: "柱状图" },
+  { id: "numbers", label: "百分比" },
 ] as const;
 
 export function WorkspacePreview() {

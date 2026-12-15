@@ -5,7 +5,7 @@
 - 入口：
   - 顶部状态栏图标菜单 → 点击「设置…」
   - Workspace 触控栏/软件栏应用区 → 点击右侧齿轮图标按钮（`gearshape`）
-  - Workspace 触控栏/软件栏应用区空态时 → 点击「自定义app」按钮
+  - Workspace 触控栏/软件栏应用区空态时 → 点击「管理应用」按钮
 - 工具栏分为「显示」「用量」「应用」三页，使用系统浅色或深色外观。「显示」管理镜像和启动行为，「用量」管理布局与订阅，「应用」管理固定槽位。订阅和应用条目在进入对应页时加载。
 - 关键选择器：
   - 窗口 Title：`ToubarReplace 设置`
@@ -13,29 +13,28 @@
   - 窗口样式与限制：`styleMask: [.titled, .closable, .resizable]`, `contentMinSize: NSSize(width: 480, height: 480)`
   - 展示位置下拉框：`positionPopup`（`NSPopUpButton`，选项：`底部（默认）`、`顶部`、`屏幕中央`、`上次关闭时的位置`、`自定义坐标`）
   - 起始坐标输入框：`originXField`、`originYField`（`NSTextField`，`formatter: originFormatter`，标签：`pt（窗口左上角）`）
-  - Workspace 入口模式下拉框：`switcherDisplayModePopup`（`NSPopUpButton`，选项：`物理 Touch Bar`、`桌面胶囊`；按硬件自动选择，有物理栏时显示`物理 Touch Bar`，软件设备显示`桌面胶囊`）
+  - Workspace 入口：只读文本 `NSTextField`，按设备显示「物理 Touch Bar」或「状态栏菜单」
   - 启动后进入下拉框：`startupScenePopup`（`NSPopUpButton`，选项：`Workspace`、`镜像`）
   - 窗口像素输入框：`widthField`、`heightField`（`NSTextField`，单位：`px`，默认 2300 × 70）
-  - 外观主题菜单：`themePopup`（选项：`经典黑` / `烟晶（低功耗半透明）` / `液态玻璃`，Identifier / Accessibility Identifier：`ToubarReplace.Settings.Theme`，偏好键：`ToubarReplace.desktopTheme`；未保存时沿用旧键 `ToubarReplace.glassThemeEnabled`，写入时同步旧键）
-  - 额度样式下拉框：`quotaDisplayStylePopup`（`NSPopUpButton`，选项：`柱状`、`数字`等）
+  - 外观主题菜单：`themePopup`（选项：`经典黑` / `烟晶（半透明）` / `液态玻璃`，Identifier / Accessibility Identifier：`ToubarReplace.Settings.Theme`，偏好键：`ToubarReplace.desktopTheme`；未保存时沿用旧键 `ToubarReplace.glassThemeEnabled`，写入时同步旧键）
+  - 额度样式下拉框：`quotaDisplayStylePopup`（`NSPopUpButton`，选项：`柱状图`、`百分比`）
   - 区域比例滑块：`quotaShareSlider`（`NSSlider`，范围 30~75，`accessibilityLabel: "额度区域占比"`，联动标签 `quotaShareLabel`: "额度 X% · App Y%"）
   - 用量订阅控制：
     - 批量按钮：`showAll`（标题："全部显示"）、`hideAll`（标题："全部隐藏"）
     - 订阅复选框：`NSButton(checkboxWithTitle: choice.title)`，`identifier: choice.id.rawValue`（如 `grok-build`、`grok-bots`、`codex`、`cursor`、`claude`、`antigravity`、`copilot`、`opencode`、`ollama`、`devin`、`openrouter` 等）
-    - 订阅空态文本：`"还没有读到订阅。请确认本机已安装 OpenUsage。"`
+    - 订阅空态文本：`"未读取到订阅。请检查 OpenUsage 中是否有用量数据。"`
   - 自定义 App 控制：
     - 应用项：`iconView` + `nameLabel` + `replaceButton`（标题："替换…"，tag 为 index）+ `removeButton`（标题："移除"，tag 为 index）
-    - 添加应用按钮：`addButton`（标题："添加应用…"；已满 5 个时变为提示文案 `"已满 5 个，可替换或移除后再添加。"`）
-    - 空态提示文本：`"尚未固定应用"`
+    - 添加应用按钮：`TouchBarSettingsWindowController.appFooter(count:)` 返回「添加应用…」按钮和数量标签。满 5 个后按钮禁用，旁边提示可替换或移除已有应用。
     - 选择应用弹窗：`NSOpenPanel`（Title: `"选择常用应用"`，Prompt: `"选择"`，Directory: `"/Applications"`，AllowedTypes: `[.application]`）
-    - 满员告警弹窗：`NSAlert`（Title: `"自定义 App 已满"`，Informative: `"最多固定 5 个。请先移除或替换其中一个。"`）
+    - 满员告警弹窗：`NSAlert`（Title: `"固定应用已满"`）
 - 子功能：
   - 窗口定位策略切换：底部、顶部、居中、恢复上次记忆位置或指定自定义屏幕坐标（AppKit 向上 Y 轴）
   - 自定义坐标微调：当展示位置选中"自定义坐标"时解锁输入框，输入后立即刷新窗口位置
-  - Workspace 入口配置：按硬件自动选择入口；物理设备在界面隐藏时以整条 Touch Bar 唤醒，展示时提供物理场景切换；软件设备从状态栏菜单进入 Workspace
+  - Workspace 入口：按硬件自动选择入口；物理设备在界面隐藏时以整条 Touch Bar 唤醒，展示时提供物理场景切换；软件设备从状态栏菜单进入 Workspace
   - 启动默认场景切换：控制冷启动后进入 Workspace 工作区还是进入 Touch Bar 镜像
   - 像素与缩放调整：宽度和高度控制整个界面的内容尺寸，按当前屏幕 backing scale 换算为点；修改宽度时左端位置固定
-  - 桌面外观切换：手动开启毛玻璃后，桌面胶囊与内部 Workspace/镜像立即更新；选择自动保存，首次默认关闭；两种主题共享手动显隐与触控唤醒行为
+  - 桌面外观切换：默认经典黑，可选择烟晶或液态玻璃。切换后立即生效并保存。
   - 额度板样式与比例调节：实时滑块调节额度区与应用区的占比（30%~75%），拖动立即生效并自动保存
   - 用量订阅多选管理：通过复选框显式勾选要上栏展示的订阅池，支持一键全部显示/隐藏
   - 常用 App 槽位管理：从 `/Applications` 中选择常用应用固定到 Touch Bar，支持替换已有槽位与移除已固定槽位（上限 5 个，满员禁止静默挤出）
@@ -43,5 +42,5 @@
   - 液态玻璃选项在 macOS 26 及以上可用；旧系统禁用该项并显示「液态玻璃需要 macOS 26 或更高版本」，保存的玻璃偏好按经典黑显示。烟晶在所有支持的系统上可用
 - 常见故障现象：
   - 用量订阅为空：本地未运行 OpenUsage，或 `127.0.0.1:6736` 无法连接且未安装 CLI
-  - 起始坐标不可输入：展示位置当前未选择「自定义坐标」模式，属于输入框保护状态
+  - 起始坐标不可输入：先将展示位置设为「自定义坐标」
   - 打开设置时 Touch Bar 出现关闭按钮 "X"：前台激活导致系统重置 Function Row，应用会自动执行关闭盒抑制（`suppressCloseBox`）

@@ -232,6 +232,12 @@ enum ToubarReplaceSmokeTest {
             "Workspace custom apps must cap at five favorites",
             failures: &failures
         )
+        for count in 0...5 {
+            let footer = TouchBarSettingsWindowController.appFooter(count: count)
+            expect(footer.button.isEnabled == (count < 5)
+                && footer.status.stringValue.contains(count == 5 ? "替换或移除" : "\(count) / 5"),
+                "固定应用数量与添加按钮状态应一致", failures: &failures)
+        }
         let pinSeed = [
             CustomWorkspaceApp(
                 bundleIdentifier: "a.one",
@@ -895,6 +901,18 @@ enum ToubarReplaceSmokeTest {
             ),
         ]
         appsView.display(apps: fixtureApps)
+        let launchers = appsView.subviews.compactMap { $0 as? WorkspaceChromeButton }.filter { !$0.isHidden }
+        expect(launchers.count == 4 && launchers.allSatisfy { $0.layer?.backgroundColor?.alpha == 0 }
+            && launchers.filter { $0.role == .application }.count == 3
+            && launchers.first { $0.role == .settings }?.contentTintColor?.alphaComponent == 0.65
+            && WorkspaceTouchBarStyle.appIconSize == 26,
+            "应用图标默认透明，设置齿轮使用次级颜色", failures: &failures)
+        if let key = launchers.first(where: { $0.role == .application }) {
+            key.highlight(true)
+            expect((key.layer?.backgroundColor?.alpha ?? 0) > 0, "按下应用按钮应高亮", failures: &failures)
+            key.highlight(false)
+            expect(key.layer?.backgroundColor?.alpha == 0, "松开应用按钮应恢复透明", failures: &failures)
+        }
         let previousButtons = appsView.subviews
         appsView.display(apps: fixtureApps)
         expect(previousButtons.elementsEqual(appsView.subviews, by: { $0 === $1 }),
@@ -905,7 +923,7 @@ enum ToubarReplaceSmokeTest {
             appsView.needsLayout = true
             appsView.layoutSubtreeIfNeeded()
             let slots = appsView.slotFramesForValidation
-            expect(slots.count == 4 && slots.first?.minX == 0
+            expect(slots.count == 4 && slots.first?.minX == 0 && slots.first?.height == 28
                     && abs((slots.last?.maxX ?? 0) - width) < 4
                     && slots.allSatisfy { abs($0.width - slots[0].width) < 0.5 },
                    "app buttons must evenly fill the region as its width changes", failures: &failures)
@@ -1479,31 +1497,20 @@ enum ToubarReplaceSmokeTest {
             "旧 generation 或已关闭 Workspace 不得异步回写",
             failures: &failures
         )
+        let switcher = SwitcherTouchBarHostView()
+        let keys = switcher.subviews.compactMap { $0 as? NSButton }
+        var actions: [String] = []
+        switcher.onToggle = { actions.append("open") }
+        switcher.onCollapse = { actions.append("hide") }
+        keys.forEach { $0.performClick(nil) }
         expect(
-            SoftwareWorkspaceLaunchPolicy.effectiveSwitcherDisplayMode(
-                usesSoftwareWorkspace: true,
-                preferred: .touchBar
-            ) == .floating
-                && SoftwareWorkspaceLaunchPolicy.effectiveSwitcherDisplayMode(
-                    usesSoftwareWorkspace: true,
-                    preferred: .touchBar,
-                    scene: .workspace
-                ) == .touchBar
-                && SoftwareWorkspaceLaunchPolicy.effectiveSwitcherDisplayMode(
-                    usesSoftwareWorkspace: false,
-                    preferred: .touchBar
-                ) == .touchBar
-                && SoftwareWorkspaceLaunchPolicy.effectiveSwitcherDisplayMode(
-                    usesSoftwareWorkspace: false,
-                    preferred: .touchBar,
-                    scene: .workspace
-                ) == .touchBar
-                && SoftwareWorkspaceLaunchPolicy.effectiveSwitcherDisplayMode(
-                    usesSoftwareWorkspace: false,
-                    preferred: .floating,
-                    scene: .workspace
-                ) == .floating,
-            "software uses floating only in mirror; hardware honors preference in both scenes; Workspace does not force an extra desktop switcher",
+            switcher.fittingSize == NSSize(width: 86, height: 30)
+                && keys.map { $0.accessibilityIdentifier() } == [
+                    "ToubarReplace.TouchBar.Switcher", "ToubarReplace.TouchBar.Collapse"
+                ]
+                && keys.allSatisfy { $0.image != nil }
+                && actions == ["open", "hide"],
+            "切换键与隐藏键应保持原尺寸、独立图标和操作",
             failures: &failures
         )
         expect(

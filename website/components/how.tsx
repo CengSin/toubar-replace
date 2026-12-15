@@ -9,7 +9,7 @@ const SETTINGS = [
   {
     icon: ChartBar,
     title: "用量",
-    description: "勾选要显示的订阅，切换柱状或数字，将额度区宽度设为 30% 至 75%。",
+    description: "勾选要显示的订阅，选择柱状图或百分比，将额度区宽度设为 30% 至 75%。",
   },
   {
     icon: SquaresFour,

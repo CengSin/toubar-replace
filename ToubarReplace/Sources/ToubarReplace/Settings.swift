@@ -274,7 +274,6 @@ final class TouchBarSettingsWindowController: NSWindowController,
     private let positionPopup: NSPopUpButton
     private let originXField: NSTextField
     private let originYField: NSTextField
-    private let switcherDisplayModePopup: NSPopUpButton
     private let startupScenePopup: NSPopUpButton
     private let themePopup = NSPopUpButton(frame: .zero, pullsDown: false)
     private let onDesktopThemeChanged: () -> Void
@@ -291,7 +290,6 @@ final class TouchBarSettingsWindowController: NSWindowController,
     private var providerButtons: [NSButton] = []
     private let onPositionChanged: (TouchBarDisplayPosition) -> Void
     private let onCustomTopLeftChanged: (CGPoint) -> Void
-    private let onWorkspaceFloatingSwitcherChanged: (Bool) -> Void
     private let onWorkspaceStartupSceneChanged: (WorkspaceStartupScene) -> Void
     private let onPixelSizeChanged: (CGSize) -> Void
     private let onPickApplication: (@escaping (URL?) -> Void) -> Void
@@ -305,11 +303,9 @@ final class TouchBarSettingsWindowController: NSWindowController,
         currentPosition: TouchBarDisplayPosition,
         currentCustomTopLeft: CGPoint,
         currentPixelSize: CGSize,
-        currentWorkspaceSwitcherFloats: Bool,
         currentWorkspaceStartupScene: WorkspaceStartupScene,
         onPositionChanged: @escaping (TouchBarDisplayPosition) -> Void,
         onCustomTopLeftChanged: @escaping (CGPoint) -> Void,
-        onWorkspaceFloatingSwitcherChanged: @escaping (Bool) -> Void,
         onWorkspaceStartupSceneChanged: @escaping (WorkspaceStartupScene) -> Void,
         onPixelSizeChanged: @escaping (CGSize) -> Void,
         onPickApplication: @escaping (@escaping (URL?) -> Void) -> Void,
@@ -323,7 +319,6 @@ final class TouchBarSettingsWindowController: NSWindowController,
         self.positionPopup = NSPopUpButton(frame: .zero, pullsDown: false)
         self.originXField = NSTextField()
         self.originYField = NSTextField()
-        self.switcherDisplayModePopup = NSPopUpButton(frame: .zero, pullsDown: false)
         self.startupScenePopup = NSPopUpButton(frame: .zero, pullsDown: false)
         self.quotaDisplayStylePopup = NSPopUpButton(frame: .zero, pullsDown: false)
         self.widthField = NSTextField()
@@ -332,7 +327,6 @@ final class TouchBarSettingsWindowController: NSWindowController,
         self.quotaProvidersStack = NSStackView()
         self.onPositionChanged = onPositionChanged
         self.onCustomTopLeftChanged = onCustomTopLeftChanged
-        self.onWorkspaceFloatingSwitcherChanged = onWorkspaceFloatingSwitcherChanged
         self.onWorkspaceStartupSceneChanged = onWorkspaceStartupSceneChanged
         self.onPixelSizeChanged = onPixelSizeChanged
         self.onPickApplication = onPickApplication
@@ -360,27 +354,6 @@ final class TouchBarSettingsWindowController: NSWindowController,
         originYField.alignment = .right
         originXField.doubleValue = currentCustomTopLeft.x
         originYField.doubleValue = currentCustomTopLeft.y
-
-        switcherDisplayModePopup.addItems(
-            withTitles: WorkspaceSwitcherDisplayMode.allCases.map(\.title)
-        )
-        let currentMode: WorkspaceSwitcherDisplayMode =
-            TouchBarHardwareCapability.usesSoftwareWorkspace
-            ? .floating
-            : .touchBar
-        switcherDisplayModePopup.selectItem(
-            at: WorkspaceSwitcherDisplayMode.allCases.firstIndex(of: currentMode) ?? 0
-        )
-        switcherDisplayModePopup.isEnabled = false
-        switcherDisplayModePopup.toolTip = "根据此 Mac 的 Touch Bar 硬件自动选择操作入口"
-
-        if currentMode == .floating,
-            let touchBarItem = switcherDisplayModePopup.item(
-                at: WorkspaceSwitcherDisplayMode.allCases.firstIndex(of: .touchBar) ?? -1
-            )
-        {
-            touchBarItem.isEnabled = false
-        }
 
         startupScenePopup.addItems(
             withTitles: WorkspaceStartupScene.allCases.map(\.title)
@@ -411,7 +384,6 @@ final class TouchBarSettingsWindowController: NSWindowController,
             themePopup.lastItem?.isEnabled = theme != .glass || DesktopThemePolicy.supportsGlass
         }
         themePopup.selectItem(at: DesktopTheme.allCases.firstIndex(of: TouchBarPreferences.desktopTheme) ?? 0)
-        themePopup.toolTip = "烟晶使用静态半透明底色和单遍亮度抠像，不做实时模糊，资源占用接近经典黑"
         themePopup.identifier = NSUserInterfaceItemIdentifier("ToubarReplace.Settings.Theme")
         themePopup.setAccessibilityIdentifier("ToubarReplace.Settings.Theme")
         quotaDisplayStylePopup.addItems(
@@ -494,8 +466,6 @@ final class TouchBarSettingsWindowController: NSWindowController,
         originXField.action = #selector(customTopLeftChanged(_:))
         originYField.target = self
         originYField.action = #selector(customTopLeftChanged(_:))
-        switcherDisplayModePopup.target = self
-        switcherDisplayModePopup.action = #selector(switcherDisplayModeChanged(_:))
         startupScenePopup.target = self
         startupScenePopup.action = #selector(startupSceneChanged(_:))
         quotaDisplayStylePopup.target = self
@@ -534,7 +504,8 @@ final class TouchBarSettingsWindowController: NSWindowController,
             SettingsForm.section("镜像窗口", symbol: "macwindow", rows: rows),
             SettingsForm.section("启动与入口", symbol: "power", rows: [
                 SettingsForm.row("启动后进入", control: startupScenePopup),
-                SettingsForm.row("Workspace 入口", control: switcherDisplayModePopup),
+                SettingsForm.row("Workspace 入口", control: NSTextField(labelWithString:
+                    TouchBarHardwareCapability.usesSoftwareWorkspace ? "状态栏菜单" : "物理 Touch Bar")),
             ]),
         ]
     }
@@ -594,7 +565,7 @@ final class TouchBarSettingsWindowController: NSWindowController,
         }
 
         let hint = NSTextField(
-            labelWithString: "勾选的订阅会出现在用量区，可左右滑动查看。"
+            labelWithString: "勾选要在工作台显示的订阅。"
         )
         hint.textColor = .secondaryLabelColor
         hint.font = .systemFont(ofSize: 11)
@@ -604,7 +575,7 @@ final class TouchBarSettingsWindowController: NSWindowController,
 
         if quotaProviderChoices.isEmpty {
             let empty = NSTextField(
-                labelWithString: "还没有读到订阅。请确认本机已安装 OpenUsage。"
+                labelWithString: "未读取到订阅。请检查 OpenUsage 中是否有用量数据。"
             )
             empty.textColor = .secondaryLabelColor
             empty.font = .systemFont(ofSize: 12)
@@ -662,8 +633,8 @@ final class TouchBarSettingsWindowController: NSWindowController,
         row.alignment = .centerY
         row.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
-            iconView.widthAnchor.constraint(equalToConstant: 20),
-            iconView.heightAnchor.constraint(equalToConstant: 20),
+            iconView.widthAnchor.constraint(equalToConstant: 26),
+            iconView.heightAnchor.constraint(equalToConstant: 26),
         ])
         return row
     }
@@ -752,16 +723,6 @@ final class TouchBarSettingsWindowController: NSWindowController,
     }
 
     @objc
-    private func switcherDisplayModeChanged(_ sender: NSPopUpButton) {
-        let itemIndex = sender.indexOfSelectedItem
-        guard WorkspaceSwitcherDisplayMode.allCases.indices.contains(itemIndex) else {
-            return
-        }
-        let mode = WorkspaceSwitcherDisplayMode.allCases[itemIndex]
-        onWorkspaceFloatingSwitcherChanged(mode == .floating)
-    }
-
-    @objc
     private func pixelSizeChanged(_ sender: NSTextField) {
         let pixelSize = CGSize(
             width: max(widthField.doubleValue.rounded(), 1),
@@ -797,30 +758,23 @@ final class TouchBarSettingsWindowController: NSWindowController,
             row.widthAnchor.constraint(equalTo: customAppsStack.widthAnchor).isActive = true
         }
 
-        if apps.count < CustomWorkspaceAppList.maxCount {
-            let addButton = NSButton(
-                title: "添加应用…",
-                target: self,
-                action: #selector(addCustomApp)
-            )
-            addButton.bezelStyle = .rounded
-            customAppsStack.addArrangedSubview(addButton)
-        } else {
-            let fullHint = NSTextField(
-                labelWithString:
-                    "已满 \(CustomWorkspaceAppList.maxCount) 个，可替换或移除后再添加。"
-            )
-            fullHint.textColor = .secondaryLabelColor
-            fullHint.font = .systemFont(ofSize: 11)
-            customAppsStack.addArrangedSubview(fullHint)
-        }
+        let footer = Self.appFooter(count: apps.count)
+        footer.button.target = self
+        footer.button.action = #selector(addCustomApp)
+        customAppsStack.addArrangedSubview(SettingsForm.controls([footer.button, footer.status]))
+    }
 
-        if apps.isEmpty {
-            let emptyHint = NSTextField(labelWithString: "尚未固定应用")
-            emptyHint.textColor = .secondaryLabelColor
-            emptyHint.font = .systemFont(ofSize: 12)
-            customAppsStack.insertArrangedSubview(emptyHint, at: 0)
-        }
+    static func appFooter(count: Int) -> (button: NSButton, status: NSTextField) {
+        let limit = CustomWorkspaceAppList.maxCount
+        let button = NSButton(title: "添加应用…", target: nil, action: nil)
+        button.bezelStyle = .rounded
+        button.isEnabled = count < limit
+        let status = NSTextField(labelWithString: button.isEnabled
+            ? "已固定 \(count) / \(limit) 个"
+            : "已满 \(limit) 个，可替换或移除已有应用")
+        status.font = .systemFont(ofSize: 12)
+        status.textColor = .secondaryLabelColor
+        return (button, status)
     }
 
     private func makeCustomAppRow(app: CustomWorkspaceApp, index: Int) -> NSView {
@@ -869,8 +823,8 @@ final class TouchBarSettingsWindowController: NSWindowController,
         row.translatesAutoresizingMaskIntoConstraints = false
 
         NSLayoutConstraint.activate([
-            iconView.widthAnchor.constraint(equalToConstant: 20),
-            iconView.heightAnchor.constraint(equalToConstant: 20),
+            iconView.widthAnchor.constraint(equalToConstant: 26),
+            iconView.heightAnchor.constraint(equalToConstant: 26),
             nameLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: 120),
         ])
         return row
@@ -947,9 +901,9 @@ final class TouchBarSettingsWindowController: NSWindowController,
         guard let window else { return }
         let alert = NSAlert()
         alert.alertStyle = .informational
-        alert.messageText = "自定义 App 已满"
+        alert.messageText = "固定应用已满"
         alert.informativeText =
-            "最多固定 \(CustomWorkspaceAppList.maxCount) 个。请先移除或替换其中一个。"
+            "最多固定 \(CustomWorkspaceAppList.maxCount) 个应用。请替换已有应用，或先移除再添加。"
         alert.addButton(withTitle: "好")
         alert.beginSheetModal(for: window, completionHandler: nil)
     }

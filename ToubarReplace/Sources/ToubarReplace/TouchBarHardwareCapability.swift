@@ -82,16 +82,7 @@ enum SoftwareWorkspaceLaunchPolicy {
 
 
 
-    static func effectiveSwitcherDisplayMode(
-        usesSoftwareWorkspace: Bool,
-        preferred: WorkspaceSwitcherDisplayMode,
-        scene: BarScene = .mirror
-    ) -> WorkspaceSwitcherDisplayMode {
-        if usesSoftwareWorkspace {
-            return scene == .workspace ? .touchBar : .floating
-        }
-        return preferred
-    }
+
 }
 
 enum TouchBarResumeAction: Equatable {

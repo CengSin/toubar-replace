@@ -1,12 +1,6 @@
 import AppKit
 import TouchBarPrivateAPI
 
-
-
-
-
-
-
 @MainActor
 final class SwitcherTouchBarController: NSObject, NSTouchBarDelegate {
     private enum ItemIdentifier {
@@ -14,8 +8,6 @@ final class SwitcherTouchBarController: NSObject, NSTouchBarDelegate {
             "com.toubarreplace.switcher"
         )
     }
-
-
 
     private static let placement: Int64 = 0
 
@@ -35,7 +27,6 @@ final class SwitcherTouchBarController: NSObject, NSTouchBarDelegate {
     private(set) var isPresented = false
     var onToggleWorkspace: (() -> Void)?
     var onCollapse: (() -> Void)?
-
 
     override init() {
         super.init()
@@ -73,8 +64,6 @@ final class SwitcherTouchBarController: NSObject, NSTouchBarDelegate {
         TBRSetSystemModalShowsCloseBoxWhenFrontMost(true)
     }
 
-
-
     func suppressCloseBox() {
         guard isPresented else { return }
         TBRSetSystemModalShowsCloseBoxWhenFrontMost(false)
@@ -107,40 +96,21 @@ final class SwitcherTouchBarController: NSObject, NSTouchBarDelegate {
 }
 
 @MainActor
-private final class SwitcherTouchBarHostView: NSView {
+final class SwitcherTouchBarHostView: NSView {
     var onWindowAttachmentChanged: ((Bool) -> Void)?
     var onToggle: (() -> Void)?
     var onCollapse: (() -> Void)?
 
-    private let button = NSButton()
-    private let collapseButton = NSButton()
+    private let button = SwitcherButton(primary: true)
+    private let collapseButton = SwitcherButton(primary: false)
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
-        button.image = NSImage(
-            systemSymbolName: "square.grid.2x2",
-            accessibilityDescription: "打开 Workspace"
-        )
-        button.contentTintColor = NSColor.white
-        button.isBordered = false
-        button.bezelStyle = .texturedRounded
-        button.imageScaling = .scaleProportionallyDown
-        button.imagePosition = .imageOnly
-        button.toolTip = "点击打开 Workspace"
-        button.setAccessibilityLabel("打开 Workspace")
         button.target = self
         button.action = #selector(toggle)
-        button.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(button)
-        collapseButton.image = NSImage(systemSymbolName: "chevron.down", accessibilityDescription: "隐藏 ToubarReplace")
-        collapseButton.contentTintColor = .white
-        collapseButton.isBordered = false
-        collapseButton.imagePosition = .imageOnly
         collapseButton.target = self
         collapseButton.action = #selector(collapse)
-        collapseButton.setAccessibilityLabel("隐藏 ToubarReplace")
-        collapseButton.setAccessibilityIdentifier("ToubarReplace.TouchBar.Collapse")
-        collapseButton.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(button)
         addSubview(collapseButton)
         NSLayoutConstraint.activate([
             button.leadingAnchor.constraint(equalTo: leadingAnchor),
@@ -172,4 +142,35 @@ private final class SwitcherTouchBarHostView: NSView {
     }
 
     @objc private func collapse() { onCollapse?() }
+}
+
+@MainActor
+private final class SwitcherButton: NSButton {
+    private let primary: Bool
+
+    init(primary: Bool) {
+        self.primary = primary
+        super.init(frame: .zero)
+        let label = primary ? "打开 Workspace" : "隐藏 ToubarReplace"
+        let symbol = primary ? "square.grid.2x2.fill" : "chevron.down"
+        image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)?
+            .withSymbolConfiguration(.init(pointSize: primary ? 15 : 13, weight: .semibold))
+        imagePosition = .imageOnly
+        isBordered = false
+        contentTintColor = primary ? .white : NSColor(white: 0.8, alpha: 1)
+        setAccessibilityLabel(label)
+        setAccessibilityIdentifier(primary ? "ToubarReplace.TouchBar.Switcher" : "ToubarReplace.TouchBar.Collapse")
+        translatesAutoresizingMaskIntoConstraints = false
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor(white: isHighlighted ? 0.42 : (primary ? 0.24 : 0.13), alpha: 1).setFill()
+        NSBezierPath(roundedRect: bounds.insetBy(dx: 0, dy: 1), xRadius: 7, yRadius: 7).fill()
+        super.draw(dirtyRect)
+    }
 }

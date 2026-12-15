@@ -8,7 +8,7 @@ export function Workspace() {
       <div className="shell">
         <div className="section-heading">
           <h2>用量随时看，应用随手开</h2>
-          <p>左侧查看订阅额度和重置时间，右侧一键启动固定的 App。用量多时，可在左侧横滑浏览。</p>
+          <p>左侧查看订阅额度和重置时间，右侧一键启动固定的 App。订阅较多时，可在左侧横滑浏览。</p>
         </div>
         <WorkspacePreview />
         <div className="workspace-details">
@@ -21,13 +21,13 @@ export function Workspace() {
           </article>
           <article>
             <Sparkle className="detail-icon" size={24} aria-hidden />
-            <h3>优先用快重置的额度</h3>
-            <p>比较剩余额度与周期剩余时间，把最容易浪费的订阅放在首位，用琥珀色标出。</p>
+            <h3>额度使用建议</h3>
+            <p>比较剩余额度比例与周期剩余比例，将比值最高的订阅置顶并用琥珀色标出。</p>
           </article>
           <article>
             <AppWindow className="detail-icon" size={24} aria-hidden />
             <h3>固定最多五个 App</h3>
-            <p>点按图标启动或切回应用，点齿轮添加、替换或移除。应用槽位随数量自动等分。</p>
+            <p>在「设置 → 应用」添加、替换或移除应用。点按工作台图标即可启动或切回应用。</p>
           </article>
         </div>
       </div>

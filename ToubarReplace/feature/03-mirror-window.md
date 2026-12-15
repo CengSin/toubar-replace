@@ -3,7 +3,7 @@
 ## 桌面 Touch Bar 镜像展示窗口
 - 用户称呼：桌面 Touch Bar、镜像浮窗、镜像窗口、桌面条
 - 入口：
-  - 应用启动后按配置尺寸展示镜像
+  - 「设置 → 显示 → 启动后进入」选择「镜像」，或在 Workspace 使用返回键
   - 从全屏应用返回普通桌面后自动展示当前场景
   - 手动隐藏后轻触 Touch Bar 任意位置，或使用状态栏菜单激活界面
 - 关键选择器：
@@ -15,11 +15,11 @@
   - 显示流生命周期：`TouchBarCapture`、`SystemTouchBarDisplayStream`、`RetainedTouchBarSurface`、`TouchBarStopSignalTracker`（底层捕获流保持单一会话，使用 IOSurface 引用与使用计数保留最近一帧，识别私有 DFR 的零时间戳空帧停止通知）
   - 物理用量横滑同步：`QuotaScrollState`、`WorkspaceTouchBarController.onQuotaScrollStateChanged`、`WorkspaceBarView.mirrorQuotaScrollState(_:)`（同步物理用量区视口、内容宽度与横滑位置）
   - Fn 显示同步：`TouchBarFunctionKeyMonitor`、`TouchBarRootView.setFunctionKeyPressed(_:)`、`TouchBarRootView.showsFunctionKeyCapture`、`TouchBarSurfaceView.onGlassFrameDisplayed`（读取当前 Fn 状态，等待新捕获完成玻璃合成后显示系统临时画面）
-  - 烟晶主题：`DesktopTheme.smoke`、`DesktopSmokeMaterialView`、`MirrorSmokeFrameKeyer`、`TBRMirrorFrameApplyLuminanceAlpha`、`TouchBarCapture.setLuminanceKeyed(_:)`（胶囊内静态烟色渐变、顶部高光与 0.5pt 白色描边；捕获帧在拷贝时以 RGB 最大值作为预乘 alpha，黑底透明、白字不透明、灰色按钮成为淡色玻璃片；无实时模糊、无逐帧抠图，切到烟晶时一次性转换已保留帧）
+  - 烟晶主题：`DesktopTheme.smoke`、`DesktopSmokeMaterialView`、`MirrorSmokeFrameKeyer`、`TBRMirrorFrameApplyLuminanceAlpha`、`TouchBarCapture.setLuminanceKeyed(_:)`（胶囊内静态烟色渐变、顶部高光与 0.5pt 白色描边；捕获帧在拷贝时以 RGB 最大值作为预乘 alpha，黑底透明、白字不透明、灰色按钮成为淡色玻璃片，切到烟晶时一次性转换已保留帧）
   - 状态提示文本：`statusLabel`（`NSTextField`，全黑主题白字，毛玻璃主题使用自适应前景）
     - 初始状态："正在读取 Touch Bar…"
-    - 无硬件状态："当前 Mac 无物理 Touch Bar\n从状态栏菜单打开 Workspace，查看额度并启动应用"
-    - 错误状态："\(error.localizedDescription)\n\n恢复命令（终端）：\n\(ToubarReplaceAppInfo.recoveryCommands)"
+    - 镜像不可用时：提示通过状态栏菜单「切换 Touch Bar / Workspace」进入工作台
+    - 捕获失败时：显示 `TouchBarCaptureError.errorDescription`
   - 切换过渡遮罩：`MirrorSceneTransition`（全黑转场 `settleDuration: 221ms`、`fadeDuration: 0.12s`；玻璃切换直接更新场景）
   - 桌面收放容器：`DesktopCapsuleView`、`DesktopCapsuleController`（左端固定，唤醒时弹性展开至配置宽高，内容占满界面）
   - 全屏显隐检测：`DesktopSpaceVisibilityMonitor`、`DesktopSpaceVisibilityPolicy`、`DesktopSpaceSnapshot`、`TBRGetCurrentSpaceForDisplay`（监听 `NSWorkspace.activeSpaceDidChangeNotification`，读取界面所在屏幕的当前 Space）
@@ -30,8 +30,6 @@
   - 显示流暂停与恢复：隐藏和睡眠时暂停图像转换与交付、清理临时图像缓存，底层捕获会话保持连接；恢复时交付最新缓存画面并继续接收更新。最新 IOSurface 通过引用与使用计数管理，替换和关闭时平衡释放
   - 显示流关闭与重连：退出应用和故障重连时真正停止底层流，接收标准 `.stopped` 或私有 DFR 的零时间戳空帧确认，等待回调退出后释放流与缓存。每条流独立校验画面回调，每次恢复独立校验启动超时，停止失败时保留该流并定时重试
   - 桌面默认展示：启动时按配置尺寸展示当前场景；硬件镜像采用鼠标穿透，位置由设置控制
-  - 状态栏菜单和隐藏键将整个浮窗的 `alphaValue` 设为 `0`，鼠标可穿透浮窗。轻触 Touch Bar 后抬手，窗口透明度恢复为 `1` 并展开。同一 Space 内保持手动显隐状态，全屏时也可临时唤醒。
-  - 全屏自动显隐：进入全屏应用或分屏全屏 Space 自动隐藏，从全屏返回普通桌面、切换到其他普通桌面后自动显示当前场景；启动时按当前 Space 显隐，多屏跟随界面所在屏幕。Space 转场后分次复查，重复通知保留手动操作；唤醒与屏幕配置变化后重新检查
   - 物理场景控制：网格键进入 Workspace，下箭头隐藏界面，隐藏后物理栏恢复整条唤醒入口
   - 低开销捕获：BGRA 显示流表面在一次加锁内完成黑屏检测并直接拷贝为 `CGImage`，不再经过 Core Image 的 GPU 回读与缓存；非 BGRA 表面回退 Core Image。捕获与玻璃处理队列按工作项释放自动释放池
   - 停止确认超时：底层流关闭后 3 秒仍未收到停止确认时放弃该流并重建，避免镜像永久冻结在旧画面
@@ -40,14 +38,14 @@
   - 原生毛玻璃工作台：`WorkspaceBarView` 沿用原生玻璃上的文字、卡片与 App 控件。有物理栏时，手指操作由物理控件处理；用量区通过 `NSView.boundsDidChangeNotification` 同步物理横滑位置，原生滚动容器即时移动已有卡片。软件回退工作台接收桌面操作
   - Fn 功能键同步：硬件毛玻璃 Workspace 中按住 Fn，保留当前原生毛玻璃工作台，等待新的 F1～F12 等系统临时捕获完成玻璃合成后切换显示；按 `TouchBarFrameSignature` 过滤延迟和乱序的旧 Workspace 帧。松开后立即恢复原生毛玻璃工作台，保持 Workspace 场景与用量横滑状态。硬件会话在启动、应用激活及捕获帧交付时读取 `.hidSystemState`。检测到 Fn 按下后启动短周期检查，松开即停止并检查物理栏挂载。睡眠时停止监听，唤醒后重新读取；按住 Fn 开启毛玻璃时可合成已捕获的功能键画面
   - 物理视口联动：玻璃用量区按物理视口决定卡片是否溢出，并按桌面显示宽度映射横滑位置；物理栏尺寸变化、推荐排序与额度刷新同步更新。隐藏的硬件镜像保留最近原始帧，关闭毛玻璃时恢复捕获画面
-  - 主题联动胶囊：全黑与毛玻璃共享配置宽高、展开淡入、手动显隐与触控唤醒行为，主题切换保留当前显隐状态
+  - 主题联动胶囊：三种主题共享配置宽高、展开淡入、手动显隐与触控唤醒行为，主题切换保留当前显隐状态
   - 平滑场景切换：玻璃 Workspace 立即显示原生工作台，返回时立即恢复最近镜像前景；真实捕获重排等待 221ms 后接入新镜像帧，并在返回后的 1 秒内按 `TouchBarFrameSignature` 暂缓与 Workspace 相似的帧；若期间没有不同的新帧被接受，守卫到期后显示最近一帧，避免外观相近的真实镜像被丢弃而停留在进入 Workspace 前的旧画面；快速反向切换取消旧等待任务。全黑主题保留原始帧覆盖与 0.12s 淡出
   - 玻璃切换调度：进入时更新场景，延后一帧执行物理呈现；快速返回或停止时通过 Workspace 会话代次取消尚未执行的呈现任务
-  - 故障提示与重置引导：画面出现黑屏或系统 Control Strip 异常时，自动展示终端恢复命令；硬件玻璃 Workspace 同样展示捕获诊断，主题重切时保留提示，收到健康原始帧后恢复原生工作台
+  - 故障提示：捕获异常时显示错误原因，收到正常画面后恢复显示。Control Strip 重置步骤见状态栏菜单「帮助…」。
 - 前置条件：
   - 毛玻璃主题：macOS 26 及以上，在设置手动开启
   - 有物理 Touch Bar 机器：私有 DFR 显示流可用
   - 无物理 Touch Bar 机器：进入软件空闲说明态，引导用户打开 Workspace
 - 常见故障现象：
-  - 窗口全黑或白屏：先从「Touch Bar 系统设置…」检查触控栏内容与 Control Strip 布局；显示流断连或配置损坏时可按帮助指引在终端执行 `defaults delete com.apple.controlstrip ... && killall ControlStrip`
+  - 窗口全黑：从「Touch Bar 系统设置…」检查触控栏内容与 Control Strip 布局
   - 需要查看底部内容：使用物理隐藏键或状态栏菜单隐藏界面

@@ -8,7 +8,7 @@ enum DesktopTheme: String, CaseIterable, Equatable, Sendable {
     var title: String {
         switch self {
         case .black: return "经典黑"
-        case .smoke: return "烟晶（低功耗半透明）"
+        case .smoke: return "烟晶（半透明）"
         case .glass: return "液态玻璃"
         }
     }

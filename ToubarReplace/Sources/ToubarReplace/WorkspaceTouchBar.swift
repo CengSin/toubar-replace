@@ -206,10 +206,7 @@ enum WorkspaceTouchBarLayout {
         spacing: CGFloat = WorkspaceTouchBarStyle.itemSpacing
     ) -> [NSRect] {
         let count = max(slotCount, 1)
-        let slotHeight = max(
-            region.height - slotVerticalInset * 2,
-            WorkspaceTouchBarStyle.controlHeight - slotVerticalInset * 2
-        )
+        let slotHeight = max(region.height - 2, 1)
         let usable = NSRect(
             x: region.minX,
             y: region.midY - slotHeight / 2,
@@ -329,6 +326,7 @@ enum WorkspaceTouchBarStyle {
     static let horizontalPadding: CGFloat = 12
     static let imageTitleSpacing: CGFloat = 7
     static let iconWidth: CGFloat = 16
+    static let appIconSize: CGFloat = 26
     static let agentIconSize: CGFloat = 22
     @MainActor
     static var titleFont: NSFont {
@@ -470,12 +468,12 @@ enum WorkspaceTouchBarStyle {
         }
         guard let url else {
             return NSImage(systemSymbolName: "app.dashed", accessibilityDescription: app.displayName)?
-                .withSymbolConfiguration(.init(pointSize: agentIconSize, weight: .medium))
+                .withSymbolConfiguration(.init(pointSize: appIconSize, weight: .medium))
         }
         let key = (url as NSURL).fileReferenceURL() ?? url
         if let icon = appIcons.object(forKey: key as NSURL) { return icon }
         let source = NSWorkspace.shared.icon(forFile: url.path)
-        let pixels = Int(agentIconSize * 2)
+        let pixels = Int(appIconSize * 2)
         guard let bitmap = NSBitmapImageRep(
             bitmapDataPlanes: nil, pixelsWide: pixels, pixelsHigh: pixels,
             bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
@@ -487,7 +485,7 @@ enum WorkspaceTouchBarStyle {
         source.draw(in: NSRect(x: 0, y: 0, width: pixels, height: pixels),
                     from: .zero, operation: .copy, fraction: 1)
         NSGraphicsContext.restoreGraphicsState()
-        bitmap.size = NSSize(width: agentIconSize, height: agentIconSize)
+        bitmap.size = NSSize(width: appIconSize, height: appIconSize)
         let icon = NSImage(size: bitmap.size)
         icon.addRepresentation(bitmap)
         appIcons.setObject(icon, forKey: key as NSURL)
@@ -514,6 +512,10 @@ enum WorkspaceTouchBarStyle {
 
 @MainActor
 final class WorkspaceChromeButton: NSButton {
+    enum Role { case standard, application, settings }
+    var role: Role = .standard {
+        didSet { refreshChrome() }
+    }
     var desktopTheme: DesktopTheme = .black {
         didSet { refreshChrome() }
     }
@@ -584,9 +586,13 @@ final class WorkspaceChromeButton: NSButton {
         effectiveAppearance.performAsCurrentDrawingAppearance {
             DesktopThemeChrome.apply(to: layer, theme: desktopTheme,
                                     highlighted: isHighlighted, enabled: isEnabled)
+            if role != .standard && !isHighlighted {
+                layer?.backgroundColor = NSColor.clear.cgColor
+            }
         }
         if image?.isTemplate != false {
-            contentTintColor = desktopTheme == .glass ? .labelColor : WorkspaceTouchBarStyle.primaryTextColor
+            let color: NSColor = desktopTheme == .glass ? .labelColor : .white
+            contentTintColor = role == .settings && !isHighlighted ? color.withAlphaComponent(0.65) : color
         }
     }
 
@@ -600,7 +606,7 @@ final class WorkspaceChromeButton: NSButton {
         self.toolTip = toolTip
         image = nil
         imagePosition = .noImage
-        setAccessibilityLabel(title.isEmpty ? "添加自定义 App" : title)
+        setAccessibilityLabel(title.isEmpty ? "打开设置" : title)
         refreshChrome()
     }
 }
@@ -808,8 +814,8 @@ final class WorkspaceCustomAppsView: NSView {
         wantsLayer = true
 
         emptyButton.configureTitleChrome(
-            title: "自定义app",
-            toolTip: "打开设置，管理常用应用（最多 5 个）"
+            title: "管理应用",
+            toolTip: "打开设置，在「应用」页管理固定应用"
         )
         emptyButton.target = self
         emptyButton.action = #selector(openSettings)
@@ -817,17 +823,18 @@ final class WorkspaceCustomAppsView: NSView {
 
         settingsButton.configureTitleChrome(
             title: "",
-            toolTip: "打开设置，管理常用应用（最多 5 个）"
+            toolTip: "打开设置，在「应用」页管理固定应用"
         )
+        settingsButton.role = .settings
         settingsButton.image = NSImage(
             systemSymbolName: "gearshape",
-            accessibilityDescription: "设置自定义 App"
+            accessibilityDescription: "打开设置"
         )?.withSymbolConfiguration(
             NSImage.SymbolConfiguration(pointSize: 13, weight: .semibold)
         )
         settingsButton.imagePosition = .imageOnly
         settingsButton.imageScaling = .scaleProportionallyDown
-        settingsButton.contentTintColor = WorkspaceTouchBarStyle.primaryTextColor
+        settingsButton.refreshChrome()
         settingsButton.target = self
         settingsButton.action = #selector(openSettings)
         addSubview(settingsButton)
@@ -903,6 +910,7 @@ final class WorkspaceCustomAppsView: NSView {
         let button = WorkspaceChromeButton()
         button.imagePosition = .imageOnly
         button.imageScaling = .scaleProportionallyDown
+        button.role = .application
         button.image = WorkspaceTouchBarStyle.customAppIcon(for: app)
         button.contentTintColor = nil
         button.desktopTheme = desktopTheme
@@ -1229,7 +1237,7 @@ final class QuotaPlateView: NSView {
         emptyLabel.textColor = theme == .glass ? .secondaryLabelColor : WorkspaceTouchBarStyle.secondaryTextColor
         groupViews.forEach { $0.desktopTheme = theme }
     }
-    private let emptyLabel = NSTextField(labelWithString: "暂无额度")
+    private let emptyLabel = NSTextField(labelWithString: "暂无用量数据")
     private let scrollView = NSScrollView()
     private let documentView = NSView()
     private(set) var groupViews: [QuotaProviderGroupView] = []
@@ -1359,9 +1367,8 @@ final class QuotaPlateView: NSView {
         })
         groupViews.removeAll(keepingCapacity: true)
         emptyLabel.isHidden = !state.isEmpty
-        emptyLabel.stringValue = "暂无额度"
         scrollView.isHidden = state.isEmpty
-        toolTip = state.isEmpty ? "暂无订阅额度数据" : nil
+        toolTip = state.isEmpty ? "请检查「设置 → 用量」中的订阅和 OpenUsage 数据" : nil
         for group in state.groups {
             let view = retainedViews.removeValue(forKey: group.provider) ?? QuotaProviderGroupView()
             view.desktopTheme = desktopTheme

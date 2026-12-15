@@ -16,7 +16,7 @@ import { TouchBar } from "@/components/touch-bar";
 
 const THEMES = [
   { id: "black", label: "经典黑", description: "深色底板，保留触控栏的黑底外观。" },
-  { id: "smoke", label: "烟晶", description: "低功耗的静态半透明材质，适用于 macOS 14 及以上。" },
+  { id: "smoke", label: "烟晶", description: "静态半透明材质，适用于 macOS 14 及以上。" },
   { id: "glass", label: "液态玻璃", description: "随桌面背景变化的原生液态玻璃，需要 macOS 26 及以上。" },
 ] as const;
 

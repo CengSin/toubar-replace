@@ -281,13 +281,8 @@ final class TouchBarSurfaceView: NSView {
     }
 
     func display(error: TouchBarCaptureError) {
-        statusLabel.font = .systemFont(ofSize: 8, weight: .medium)
-        statusLabel.stringValue = """
-        \(error.localizedDescription)
-
-        恢复命令（终端）：
-        \(ToubarReplaceAppInfo.recoveryCommands)
-        """
+        statusLabel.font = .systemFont(ofSize: 10, weight: .medium)
+        statusLabel.stringValue = error.localizedDescription
         statusLabel.toolTip = statusLabel.stringValue
         statusLabel.isHidden = false
         hideGlassImageForDiagnostic()
@@ -298,10 +293,7 @@ final class TouchBarSurfaceView: NSView {
     func displaySoftwareWorkspaceIdle() {
         clearFrame()
         statusLabel.font = .systemFont(ofSize: 11, weight: .medium)
-        statusLabel.stringValue = """
-        当前 Mac 无物理 Touch Bar
-        从状态栏菜单打开 Workspace，查看额度并启动应用
-        """
+        statusLabel.stringValue = "镜像不可用。请从状态栏菜单选择「切换 Touch Bar / Workspace」进入工作台。"
         statusLabel.toolTip = statusLabel.stringValue
         statusLabel.isHidden = false
         addSubview(statusLabel, positioned: .above, relativeTo: imageView)
@@ -340,7 +332,7 @@ final class TouchBarWindowController: NSWindowController, NSWindowDelegate {
     private var launchingApps: Set<String> = []
 
 
-    private var forceFloatingSwitcher = false
+    private var usesHardwareWorkspaceFallback = false
     private(set) var displayPosition = TouchBarPreferences.displayPosition
     var onPixelSizeChanged: ((CGSize) -> Void)?
     var onCustomTopLeftChanged: ((CGPoint) -> Void)?
@@ -581,39 +573,6 @@ final class TouchBarWindowController: NSWindowController, NSWindowDelegate {
         persistCurrentPixelSize()
     }
 
-    var workspaceSwitcherFloats: Bool {
-        WorkspacePreferences.floatingSwitcher
-    }
-
-    var workspaceSwitcherDisplayMode: WorkspaceSwitcherDisplayMode {
-        WorkspacePreferences.switcherDisplayMode
-    }
-
-    func setWorkspaceSwitcherFloats(_ floats: Bool) {
-        setWorkspaceSwitcherDisplayMode(floats ? .floating : .touchBar)
-    }
-
-    func setWorkspaceSwitcherDisplayMode(_ mode: WorkspaceSwitcherDisplayMode) {
-
-
-        let modeToStore: WorkspaceSwitcherDisplayMode
-        if usesSoftwareWorkspace {
-            modeToStore = .floating
-        } else {
-            modeToStore = mode
-        }
-        if modeToStore != WorkspacePreferences.switcherDisplayMode {
-            WorkspacePreferences.switcherDisplayMode = modeToStore
-        }
-        configureDesktopCapsule()
-        if effectiveSwitcherDisplayMode == .floating {
-            switcherTouchBarController.dismiss()
-        } else {
-            presentPhysicalSwitcherIfNeeded()
-        }
-        persistCurrentPixelSize()
-    }
-
     var workspaceStartupScene: WorkspaceStartupScene {
         WorkspacePreferences.startupScene
     }
@@ -727,20 +686,8 @@ final class TouchBarWindowController: NSWindowController, NSWindowDelegate {
         TouchBarHardwareCapability.usesSoftwareWorkspace
     }
 
-    private var effectiveSwitcherDisplayMode: WorkspaceSwitcherDisplayMode {
-        if forceFloatingSwitcher {
-            return .floating
-        }
-        if !usesSoftwareWorkspace { return .touchBar }
-        return SoftwareWorkspaceLaunchPolicy.effectiveSwitcherDisplayMode(
-            usesSoftwareWorkspace: usesSoftwareWorkspace,
-            preferred: WorkspacePreferences.switcherDisplayMode,
-            scene: rootView.scene
-        )
-    }
-
     private func updateDesktopInteraction() {
-        let softwareControls = (usesSoftwareWorkspace || forceFloatingSwitcher)
+        let softwareControls = (usesSoftwareWorkspace || usesHardwareWorkspaceFallback)
             && (rootView.scene == .mirror || rootView.showsWorkspaceFallback)
         let ignores = DesktopTouchBarPolicy.ignoresPointer(expanded: capsuleController.isExpanded,
             animating: capsuleController.isAnimating, softwareControls: softwareControls)
@@ -821,11 +768,7 @@ final class TouchBarWindowController: NSWindowController, NSWindowDelegate {
     private func presentPhysicalSwitcherIfNeeded() {
         guard isRunning, rootView.scene == .mirror else { return }
         guard desktopTouchBarPresentation == .scene else { synchronizePhysicalTouchBar(); return }
-        guard !usesSoftwareWorkspace else {
-            switcherTouchBarController.dismiss()
-            return
-        }
-        guard effectiveSwitcherDisplayMode == .touchBar else {
+        guard !usesSoftwareWorkspace, !usesHardwareWorkspaceFallback else {
             switcherTouchBarController.dismiss()
             return
         }
@@ -890,11 +833,11 @@ final class TouchBarWindowController: NSWindowController, NSWindowDelegate {
         guard desktopTouchBarPresentation == .scene else { return }
         do {
             try physicalWorkspace().present()
-            forceFloatingSwitcher = false
+            usesHardwareWorkspaceFallback = false
             rootView.setWorkspaceFallbackVisible(false)
             updateDesktopInteraction()
         } catch {
-            forceFloatingSwitcher = true
+            usesHardwareWorkspaceFallback = true
             rootView.setWorkspaceFallbackVisible(true)
             updateDesktopInteraction()
             configureDesktopCapsule()
@@ -926,7 +869,7 @@ final class TouchBarWindowController: NSWindowController, NSWindowDelegate {
             rootView.surfaceView.displaySoftwareWorkspaceIdle()
         }
         updateDesktopInteraction()
-        forceFloatingSwitcher = false
+        usesHardwareWorkspaceFallback = false
         configureDesktopCapsule()
         presentPhysicalSwitcherIfNeeded()
         if !usesSoftwareWorkspace { rootView.scheduleSceneTransitionCoverFade() }

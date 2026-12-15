@@ -1,20 +1,6 @@
 import AppKit
 import Foundation
 
-enum WorkspaceSwitcherDisplayMode: String, CaseIterable {
-    case touchBar
-    case floating
-
-    var title: String {
-        switch self {
-        case .touchBar:
-            return "物理 Touch Bar"
-        case .floating:
-            return "桌面胶囊"
-        }
-    }
-}
-
 enum QuotaMetricDisplayStyle: String, CaseIterable {
     case bars
     case percent
@@ -54,46 +40,11 @@ enum WorkspaceStartupScenePolicy {
 }
 
 enum WorkspacePreferences {
-    private static let floatingSwitcherKey =
-        "ToubarReplace.workspace.floatingSwitcher"
-    private static let switcherDisplayModeKey =
-        "ToubarReplace.workspace.switcherDisplayMode"
     private static let startupSceneKey =
         "ToubarReplace.workspace.startupScene"
 
 
 
-
-    static var switcherDisplayMode: WorkspaceSwitcherDisplayMode {
-        get {
-            if let rawValue = UserDefaults.standard.string(
-                forKey: switcherDisplayModeKey
-            ),
-                let mode = WorkspaceSwitcherDisplayMode(rawValue: rawValue)
-            {
-                return mode
-            }
-
-            if UserDefaults.standard.object(forKey: floatingSwitcherKey) != nil {
-                return UserDefaults.standard.bool(forKey: floatingSwitcherKey)
-                    ? .floating
-                    : .touchBar
-            }
-            return .touchBar
-        }
-        set {
-            UserDefaults.standard.set(
-                newValue.rawValue,
-                forKey: switcherDisplayModeKey
-            )
-        }
-    }
-
-
-    static var floatingSwitcher: Bool {
-        get { switcherDisplayMode == .floating }
-        set { switcherDisplayMode = newValue ? .floating : .touchBar }
-    }
 
     static var startupScene: WorkspaceStartupScene {
         get {

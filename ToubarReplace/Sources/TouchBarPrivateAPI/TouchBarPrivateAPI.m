@@ -188,6 +188,28 @@ void TBRSetTouchBarStatus(int32_t status) {
     }
 }
 
+bool TBRSetPresentationMode(NSString *mode) {
+    static NSString *(*modeKey)(NSInteger);
+    static NSInteger (*modeFromKey)(NSString *, void *);
+    static void (*setDefault)(NSInteger);
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        void *handle = TBRLoadFramework(
+            "/System/Library/PrivateFrameworks/DFRFoundation.framework/DFRFoundation"
+        );
+        if (handle != NULL) {
+            modeKey = dlsym(handle, "_DFRPresentationModeKey");
+            modeFromKey = dlsym(handle, "_DFRPresentationModeFromKey");
+            setDefault = dlsym(handle, "DFRPresentationModeSetDefault");
+        }
+    });
+    if (!modeKey || !modeFromKey || !setDefault) { return false; }
+    NSInteger value = modeFromKey(mode, NULL);
+    if (value < 0 || value >= 8 || ![modeKey(value) isEqualToString:mode]) { return false; }
+    setDefault(value);
+    return true;
+}
+
 bool TBRCanPresentSystemModalTouchBar(void) {
     return [NSTouchBar respondsToSelector:
         @selector(presentSystemModalTouchBar:placement:systemTrayItemIdentifier:)]

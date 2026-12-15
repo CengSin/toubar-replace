@@ -4,17 +4,16 @@ import Foundation
 @MainActor
 final class TouchBarFunctionKeyMonitor {
     private let readFlags: () -> CGEventFlags
-    private let onChange: (Bool) -> Void
+    var onChange: ((Bool) -> Void)?
     private var releaseTimer: Timer?
     private(set) var isMonitoring = false
     private(set) var isPressed = false
-    var onStateChanged: ((Bool) -> Void)?
 
     init(
         readFlags: @escaping () -> CGEventFlags = {
             CGEventSource.flagsState(.hidSystemState)
         },
-        onChange: @escaping (Bool) -> Void
+        onChange: ((Bool) -> Void)? = nil
     ) {
         self.readFlags = readFlags
         self.onChange = onChange
@@ -50,7 +49,6 @@ final class TouchBarFunctionKeyMonitor {
             releaseTimer?.invalidate()
             releaseTimer = nil
         }
-        onChange(isPressed)
-        onStateChanged?(isPressed)
+        onChange?(isPressed)
     }
 }

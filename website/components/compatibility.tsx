@@ -13,7 +13,7 @@ export function Compatibility() {
           <article>
             <Laptop size={27} className="detail-icon" aria-hidden />
             <h3>物理 Touch Bar</h3>
-            <p>点左侧网格键进入全宽工作台，点 Escape 槽的返回键回到镜像。硬件画面实时显示在桌面，鼠标可穿透浮窗。</p>
+            <p>点左侧分栏键进入全宽工作台，点 Escape 槽的返回键回到镜像。硬件画面实时显示在桌面，鼠标可穿透浮窗。</p>
           </article>
           <article>
             <Monitor size={27} className="detail-icon" aria-hidden />

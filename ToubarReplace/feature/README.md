@@ -1,44 +1,25 @@
-# ToubarReplace 功能地图与特性文档 (Feature Catalog)
+# ToubarReplace 核心需求
 
-本目录归档 ToubarReplace 所有页面、界面窗口、触控栏模式及子功能的结构化说明。面向后续自动化测试编写、UI 回归及功能迭代。
+## 桌面镜像与唤醒
+- 用户称呼：桌面 Touch Bar、镜像浮窗
+- 入口：启动应用或从状态栏菜单显示浮窗。通过「设置」选择启动场景和尺寸。
+- 关键选择器：`DesktopCapsuleView`、`ToubarReplace.DesktopCapsule`、`SwitcherTouchBarController`、`DesktopWakeTouchBarController`
+- 子功能：曜石黑浮窗采用连续圆角，固定在屏幕底部居中。默认按捕获帧与屏幕缩放自动匹配尺寸，支持手动像素尺寸。镜像允许鼠标穿透。进入全屏时隐藏，返回普通桌面时恢复；同一空间保留手动显隐状态。手动隐藏后可轻触物理栏唤醒。镜像模式下，若左侧按键正常而右侧 Control Strip 持续空白，应用会按系统设置尝试刷新模式和重新挂载切换键，最多两次。
+- 前置条件：物理镜像和触摸唤醒需要内置 Touch Bar。
+- 常见故障现象：浮窗消失时先检查全屏状态，再从状态栏菜单恢复显示。
 
----
+## 工作台与应用启动
+- 用户称呼：Workspace、应用启动台
+- 入口：轻触镜像模式的分栏键，或从状态栏菜单切换。通过齿轮配置应用。
+- 关键选择器：`WorkspaceTouchBarController`、`WorkspaceReturnItemView`、`WorkspaceBarView`、`WorkspaceCustomAppsView`
+- 子功能：镜像切换键使用 Placement 0 并保留 Control Strip。工作台独立使用 Placement 1 和 app 模式，默认项仅含托盘，Escape 槽负责返回并恢复原模式。物理栏宽度上限 1010 pt，托盘右侧预留 12 pt。额度与应用按 60% 和 40% 分区。应用区等分排列最多五个应用及设置键，满员时提示，启动失败时报告错误。
+- 前置条件：物理栏可用时支持触摸操作，桌面软件工作台支持鼠标点击和左侧返回。
+- 常见故障现象：应用启动失败时在设置中重新选择应用。切换键缺失时通过状态栏帮助检查 Control Strip。
 
-## 文档目录索引
-
-| 序号 | 文档名称 | 对应模块/页面 | 核心交互对象 |
-| :--- | :--- | :--- | :--- |
-| 01 | [`01-status-bar-menu.md`](01-status-bar-menu.md) | 状态栏菜单 (Status Bar Menu) | 状态栏图标、显隐控制、设置与退出入口 |
-| 02 | [`02-settings-window.md`](02-settings-window.md) | 设置面板 (Settings Window) | 展示位置、自定义坐标、像素分辨率、毛玻璃开关、比例滑块、订阅勾选、App 管理 |
-| 03 | [`03-mirror-window.md`](03-mirror-window.md) | 桌面镜像浮窗 (Touch Bar Mirror Window) | 流式镜像、胶囊玻璃背景、主题转场盖板、手动显隐、全屏自动显隐 |
-| 04 | [`04-workspace-floating-switcher.md`](04-workspace-floating-switcher.md) | 桌面展示与 Touch Bar 唤醒 (Desktop Presentation) | 启动展示、全屏自动显隐、手动显隐、整条触控唤醒、固定位置 spring 展开、配置宽高、内容淡入 |
-| 05 | [`05-physical-touchbar-switcher.md`](05-physical-touchbar-switcher.md) | 物理 Touch Bar 切换键 (Physical Switcher Item) | 物理栏 Placement 0 网格与隐藏按钮、保留 Control Strip、关闭盒抑制 |
-| 06 | [`06-workspace-touchbar.md`](06-workspace-touchbar.md) | Workspace 触控工作台 (Workspace Touch Bar) | 全宽 Placement 1 托盘、Escape 槽独立返回、桌面软工作台模式 |
-| 07 | [`07-quota-plate.md`](07-quota-plate.md) | 额度用量展示看板 (Quota Plate View) | 5h/周/重置三竖柱、按量付费卡片、智能浪费压力推荐、无条横滑 |
-| 08 | [`08-custom-apps.md`](08-custom-apps.md) | 自定义应用启动区 (Custom Apps Zone) | 常用应用 5 槽位自适应排布、空态引导、齿轮设置入口、一键拉起 |
-| 09 | [`09-help-and-diagnostics.md`](09-help-and-diagnostics.md) | 故障诊断与帮助指引 (Help and Diagnostics) | Control Strip 系统重置终端命令展示、保活恢复 |
-
----
-
-## 功能文档编写标准模板
-
-每次新增页面或重构界面时，必须在 `feature/` 下创建或同步更新对应文档，统一遵循以下规范格式：
-
-```markdown
-## <页面或功能名称>
-- 用户称呼：<用户习惯称呼、别名、标签>
-- 入口：<到达该功能或页面的精确路径与触发手势>
-- 关键选择器：<代码中的类名、Item Identifier、Autosave Name 或 Accessibility Identifier>
-- 子功能：<该功能包含的具体子能力列表与逻辑说明>
-- 前置条件：<运行该功能所需的环境、权限或状态依赖>
-- 常见故障现象：<常见异常表现、排查指引与已知恢复策略>
-```
-
----
-
-## 维护规范
-
-1. **控件标识真实性**：选择器字段必须与 AppKit / SwiftUI 源代码中的 identifier、autosave name、accessibilityLabel 等完全一致，不得臆造。
-2. **变更同步**：当 UI 布局、入口、交互层级或数据映射逻辑发生变更时，修改代码的同时必须同步更新对应的 feature 文档。
-3. **冒烟测试覆盖**：新增或修改功能文档后，运行 `Scripts/run-regression.sh` 确保系统回归与断言完全一致。
-4. **仅描述已有能力**：文档仅记录当前已实现且生效的功能与行为，严禁编写否定性免责声明（无需写“不可做某某”、“不支持某某”、“由其他区域负责”等冗余内容）。
+## 额度与推荐
+- 用户称呼：额度看板
+- 入口：工作台左侧，在设置中选择订阅。
+- 关键选择器：`QuotaPlateView`、`QuotaProviderGroupView`、`QuotaMetricView`
+- 子功能：显示短周期和长周期剩余百分比及重置倒计时，按量计费项显示图标、金额和余额标签。周期订阅按各窗口中最大的「剩余额度比例 ÷ 剩余时间比例」参与推荐，时间比例下限为 1%。最高者置首并用琥珀色描边，其余保持原顺序。内容超宽时可横滑。工作台可见时每五分钟刷新，隐藏或休眠时暂停。
+- 前置条件：优先读取 OpenUsage 的 `http://127.0.0.1:6736/v1/limits`，失败时调用应用内的 `openusage` 助手。
+- 常见故障现象：显示「暂无用量数据」时检查订阅选择与 OpenUsage 数据。

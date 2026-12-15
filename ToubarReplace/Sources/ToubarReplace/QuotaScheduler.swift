@@ -101,7 +101,7 @@ struct QuotaProviderID: Hashable, Codable, Sendable, RawRepresentable {
         }
     }
 
-    var placeholderSymbolName: String { "chart.bar.fill" }
+    var placeholderSymbolName: String { "percent" }
 
     var bundleIdentifiers: [String] {
         switch family {
@@ -323,21 +323,21 @@ enum QuotaDisplayFormatting {
     }
 }
 
-struct QuotaBarMetric: Equatable {
-    var ratio: Double?
+struct QuotaMetric: Equatable {
     var caption: String
-    var valueText: String
+    var value: String?
     var isHighlighted: Bool
 
-    var isAvailable: Bool { ratio != nil }
+    var valueText: String { value ?? "—" }
+    var isAvailable: Bool { value != nil }
 }
 
 struct QuotaProviderGroupState: Equatable {
     var provider: QuotaProviderID
     var title: String
-    var fiveHour: QuotaBarMetric
-    var weekly: QuotaBarMetric
-    var reset: QuotaBarMetric
+    var fiveHour: QuotaMetric
+    var weekly: QuotaMetric
+    var reset: QuotaMetric
     var tooltip: String
     var isRecommended: Bool
     var balance: QuotaBalance? = nil
@@ -394,7 +394,7 @@ struct QuotaBoardState: Equatable {
         now: Date
     ) -> QuotaProviderGroupState {
         if let balance = pool.balance {
-            let empty = QuotaBarMetric(ratio: nil, caption: "", valueText: "—", isHighlighted: false)
+            let empty = QuotaMetric(caption: "", value: nil, isHighlighted: false)
             return QuotaProviderGroupState(
                 provider: pool.provider, title: pool.title,
                 fiveHour: empty, weekly: empty, reset: empty,
@@ -406,30 +406,27 @@ struct QuotaBoardState: Equatable {
         let isRecommended = decision?.provider == pool.provider
         let highlighted = isRecommended ? decision?.highlightedKind : nil
 
-        let fiveMetric = metric(
+        let fiveMetric = QuotaMetric(
             caption: "5h",
-            ratio: fiveHour?.remainingRatio,
-            valueText: fiveHour.map {
+            value: fiveHour.map {
                 QuotaDisplayFormatting.percent($0.remainingRatio)
             },
-            highlighted: highlighted == .fiveHour
+            isHighlighted: highlighted == .fiveHour
         )
-        let weeklyMetric = metric(
+        let weeklyMetric = QuotaMetric(
             caption: "周",
-            ratio: weekly?.remainingRatio,
-            valueText: weekly.map {
+            value: weekly.map {
                 QuotaDisplayFormatting.percent($0.remainingRatio)
             },
-            highlighted: highlighted == .weekly
+            isHighlighted: highlighted == .weekly
         )
         let resetText = weekly.map {
             QuotaDisplayFormatting.countdown($0.resetAt.timeIntervalSince(now))
         }
-        let resetMetric = metric(
+        let resetMetric = QuotaMetric(
             caption: "重置",
-            ratio: weekly.map { $0.cycleRemainingRatio(now: now) },
-            valueText: resetText,
-            highlighted: false
+            value: resetText,
+            isHighlighted: false
         )
         var tooltipParts = [pool.title]
         if fiveMetric.isAvailable {
@@ -449,19 +446,6 @@ struct QuotaBoardState: Equatable {
         )
     }
 
-    private static func metric(
-        caption: String,
-        ratio: Double?,
-        valueText: String?,
-        highlighted: Bool
-    ) -> QuotaBarMetric {
-        QuotaBarMetric(
-            ratio: ratio,
-            caption: caption,
-            valueText: valueText ?? "—",
-            isHighlighted: highlighted
-        )
-    }
 }
 
 @MainActor

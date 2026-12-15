@@ -1,18 +1,6 @@
 import AppKit
 import Foundation
 
-enum QuotaMetricDisplayStyle: String, CaseIterable {
-    case bars
-    case percent
-
-    var title: String {
-        switch self {
-        case .bars: return "柱状图"
-        case .percent: return "百分比"
-        }
-    }
-}
-
 enum WorkspaceStartupScene: String, CaseIterable {
     case workspace
     case mirror
@@ -64,44 +52,6 @@ enum WorkspacePreferences {
         "ToubarReplace.workspace.hiddenQuotaProviders"
     private static let seenQuotaProvidersKey =
         "ToubarReplace.workspace.seenQuotaProviders"
-    private static let quotaMetricDisplayStyleKey =
-        "ToubarReplace.workspace.quotaMetricDisplayStyle"
-
-    static let defaultQuotaShare = 0.70
-    static func clampedQuotaShare(_ value: Double) -> Double {
-        value.isFinite ? min(max(value, 0.30), 0.75) : defaultQuotaShare
-    }
-
-    static var quotaShare: Double {
-        get {
-            let value = UserDefaults.standard.object(forKey: "ToubarReplace.workspace.quotaShare") as? Double
-            return clampedQuotaShare(value ?? defaultQuotaShare)
-        }
-        set {
-            UserDefaults.standard.set(clampedQuotaShare(newValue), forKey: "ToubarReplace.workspace.quotaShare")
-        }
-    }
-
-
-    static var quotaMetricDisplayStyle: QuotaMetricDisplayStyle {
-        get {
-            if let raw = UserDefaults.standard.string(
-                forKey: quotaMetricDisplayStyleKey
-            ),
-                let style = QuotaMetricDisplayStyle(rawValue: raw)
-            {
-                return style
-            }
-            return .bars
-        }
-        set {
-            UserDefaults.standard.set(
-                newValue.rawValue,
-                forKey: quotaMetricDisplayStyleKey
-            )
-        }
-    }
-
 
     static var hiddenQuotaProviderIDs: Set<String> {
         get {

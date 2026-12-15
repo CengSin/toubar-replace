@@ -30,10 +30,8 @@ sources=("${(@)sources:#*SmokeTest.swift}")
 swiftc "${swift_flags[@]}" -parse-as-library -swift-version 6 -module-name ToubarReplace \
   -I "$build_dir" \
   -Xcc "-fmodule-map-file=$build_dir/TouchBarPrivateAPI.build/module.modulemap" \
-  -Xcc "-fmodule-map-file=$build_dir/MirrorFrameProcessing.build/module.modulemap" \
   "${sources[@]}" "$build_dir/ToubarReplace.build/DerivedSources/resource_bundle_accessor.swift" \
   "Scripts/$probe.swift" "$build_dir/TouchBarPrivateAPI.build/TouchBarPrivateAPI.m.o" \
-  "$build_dir/MirrorFrameProcessing.build/MirrorFrameProcessing.c.o" \
   -o "$app_dir/Contents/MacOS/CapsuleValidation"
 cp Packaging/Info.plist "$app_dir/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c 'Set :CFBundleExecutable CapsuleValidation' "$app_dir/Contents/Info.plist"

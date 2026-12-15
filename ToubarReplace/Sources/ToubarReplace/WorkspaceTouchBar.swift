@@ -8,17 +8,9 @@ enum WorkspaceTouchBarLayout {
 
     static let minimumContentWidth: CGFloat = 400
 
-
-
     static let designReferenceBarWidth: CGFloat = 1_010
 
-
-
     static let maximumContentWidth: CGFloat = 1_010
-
-
-
-
 
     static func preferredContentSize(
         mirrorPixelSize: CGSize = TouchBarPreferences.mirrorPixelSize,
@@ -48,14 +40,10 @@ enum WorkspaceTouchBarLayout {
         ).width
     }
 
-
-
-
     static let switcherWidth: CGFloat = 44
     static let switcherContentGap: CGFloat = 10
     static let collapseButtonWidth: CGFloat = 36
     static let collapseContentGap: CGFloat = 6
-
 
     static func preferredTrayWidth(
         mirrorPixelSize: CGSize = TouchBarPreferences.mirrorPixelSize,
@@ -71,39 +59,33 @@ enum WorkspaceTouchBarLayout {
         )
     }
 
-
-    static let totalUnits = 10
-    static let quotaUnits = 7
-    static let appsUnits = 3
-
+    static let totalUnits = quotaUnits + appsUnits
+    static let quotaUnits = 6
+    static let appsUnits = 4
 
     static let zoneDividerWidth: CGFloat = 1
 
     static let zoneContentInset: CGFloat = 6
 
-    static let slotVerticalInset: CGFloat = 3
-
+    static let slotVerticalInset: CGFloat = 2
 
     static let trayTrailingSafeInset: CGFloat = 12
 
-
     static let quotaGroupMinimumWidth: CGFloat = 144
 
-    static let quotaGroupTwoBarMinimumWidth: CGFloat = 104
+    static let quotaGroupTwoMetricMinimumWidth: CGFloat = 104
     static let quotaGroupSpacing: CGFloat = 4
 
     static func quotaGroupMinimumWidth(showsFiveHour: Bool) -> CGFloat {
-        showsFiveHour ? quotaGroupMinimumWidth : quotaGroupTwoBarMinimumWidth
+        showsFiveHour ? quotaGroupMinimumWidth : quotaGroupTwoMetricMinimumWidth
     }
 
-
     static func trayZoneFrames(
-        tray: NSRect,
-        quotaShare: Double = WorkspacePreferences.quotaShare
+        tray: NSRect
     ) -> (quota: NSRect, apps: NSRect) {
         let usableWidth = max(tray.width - trayTrailingSafeInset, 0)
         let quotaWidth = floor(
-            usableWidth * CGFloat(WorkspacePreferences.clampedQuotaShare(quotaShare))
+            usableWidth * CGFloat(quotaUnits) / CGFloat(totalUnits)
         )
         let appsWidth = max(usableWidth - quotaWidth, 0)
         let quota = NSRect(
@@ -120,7 +102,6 @@ enum WorkspaceTouchBarLayout {
         )
         return (quota, apps)
     }
-
 
     static func stripFrames(
         in bounds: NSRect
@@ -166,7 +147,6 @@ enum WorkspaceTouchBarLayout {
                       width: collapseButtonWidth, height: height)
     }
 
-
     static func trayFrame(in bounds: NSRect) -> NSRect {
         let height = min(
             WorkspaceTouchBarStyle.controlHeight,
@@ -181,12 +161,10 @@ enum WorkspaceTouchBarLayout {
         )
     }
 
-
     static func customSlotCount(appCount: Int) -> Int {
         let count = max(0, min(appCount, CustomWorkspaceAppList.maxCount))
         return count == 0 ? 1 : count + 1
     }
-
 
     static func equalSlotWidth(
         regionWidth: CGFloat,
@@ -197,8 +175,6 @@ enum WorkspaceTouchBarLayout {
         let gaps = spacing * CGFloat(count - 1)
         return max(floor((regionWidth - gaps) / CGFloat(count)), 1)
     }
-
-
 
     static func slotFrames(
         in region: NSRect,
@@ -229,13 +205,9 @@ enum WorkspaceTouchBarLayout {
         }
     }
 
-
     static func zoneContentRect(_ region: NSRect) -> NSRect {
         region.insetBy(dx: zoneContentInset, dy: 0)
     }
-
-
-
 
     static func quotaScrollArrangement(
         plateWidth: CGFloat,
@@ -253,19 +225,13 @@ enum WorkspaceTouchBarLayout {
             return (widths, contentMin, true)
         }
 
-
-        let threeBarIndices = flags.indices.filter { flags[$0] }
-        guard !threeBarIndices.isEmpty else {
-            return (widths, contentMin, false)
+        let columns = flags.map { $0 ? CGFloat(3) : CGFloat(2) }
+        let extra = min(max(width - contentMin, 0) / columns.reduce(0, +), 28)
+        for index in widths.indices {
+            widths[index] += extra * columns[index]
         }
-        let leftover = width - contentMin
-        let share = leftover / CGFloat(threeBarIndices.count)
-        for index in threeBarIndices {
-            widths[index] += share
-        }
-        return (widths, width, false)
+        return (widths, widths.reduce(0, +) + spacing, false)
     }
-
 
     static func quotaScrollArrangement(
         plateWidth: CGFloat,
@@ -276,8 +242,6 @@ enum WorkspaceTouchBarLayout {
             showsFiveHourPerGroup: Array(repeating: true, count: max(groupCount, 0))
         )
     }
-
-
 
     static func regionFrames(
         in bounds: NSRect
@@ -293,13 +257,7 @@ enum WorkspaceTouchBarStyle {
 
     static let canvasInset: CGFloat = 4
 
-    static let trayBackground = NSColor(
-        red: 18 / 255,
-        green: 22 / 255,
-        blue: 29 / 255,
-        alpha: 1
-    )
-
+    static let trayBackground = NSColor.black
     static let itemBackground = NSColor(
         red: 32 / 255,
         green: 39 / 255,
@@ -309,17 +267,13 @@ enum WorkspaceTouchBarStyle {
 
     static let itemHighlightedBackground = NSColor.white.withAlphaComponent(0.22)
     static let itemHighlightBorderColor = NSColor.white.withAlphaComponent(0.32)
-    static let dividerColor = NSColor.white.withAlphaComponent(0.10)
-    static let primaryTextColor = NSColor.white
-    static let secondaryTextColor = NSColor.white.withAlphaComponent(0.55)
-    static let amberAccent = NSColor(
-        red: 232 / 255,
-        green: 160 / 255,
-        blue: 74 / 255,
-        alpha: 1
-    )
+    static let dividerColor = NSColor(srgbRed: 41/255, green: 41/255, blue: 41/255, alpha: 1)
+    static let primaryTextColor = NSColor(srgbRed: 245/255, green: 245/255, blue: 247/255, alpha: 1)
+    static let secondaryTextColor = NSColor(srgbRed: 152/255, green: 152/255, blue: 157/255, alpha: 1)
+    static let amberAccent = NSColor(srgbRed: 1, green: 179/255, blue: 64/255, alpha: 1)
+    static let countdownColor = NSColor(srgbRed: 100/255, green: 210/255, blue: 1, alpha: 1)
     static let controlHeight: CGFloat = 30
-    static let cornerRadius: CGFloat = 7
+    static let cornerRadius: CGFloat = 8
     static let trayCornerRadius: CGFloat = 8
 
     static let itemSpacing: CGFloat = 6
@@ -340,18 +294,17 @@ enum WorkspaceTouchBarStyle {
 
     @MainActor
     static let quotaValueFont: NSFont = {
-        let base = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium)
+        let base = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .semibold)
         return base.fontDescriptor.withDesign(.rounded)
             .flatMap { NSFont(descriptor: $0, size: 11) } ?? base
     }()
 
     @MainActor
     static var microFont: NSFont {
-        NSFont.systemFont(ofSize: 8, weight: .medium)
+        NSFont.systemFont(ofSize: 8.5, weight: .medium)
     }
 
-
-    static let resetBarColor = NSColor(
+    static let balanceColor = NSColor(
         red: 120 / 255,
         green: 196 / 255,
         blue: 188 / 255,
@@ -373,18 +326,6 @@ enum WorkspaceTouchBarStyle {
             NSImage.SymbolConfiguration(pointSize: 11, weight: .medium)
         )
     }
-
-
-
-
-
-
-
-
-
-
-
-
 
     @MainActor
     static func providerIcon(for id: QuotaProviderID, foregroundColor: NSColor = primaryTextColor) -> NSImage? {
@@ -504,19 +445,15 @@ enum WorkspaceTouchBarStyle {
             : itemBackground.cgColor
         layer?.borderWidth = showHighlight ? 1 : 0
         layer?.borderColor = itemHighlightBorderColor.cgColor
+        layer?.cornerCurve = .continuous
         layer?.cornerRadius = cornerRadius
     }
 }
-
-
 
 @MainActor
 final class WorkspaceChromeButton: NSButton {
     enum Role { case standard, application, settings }
     var role: Role = .standard {
-        didSet { refreshChrome() }
-    }
-    var desktopTheme: DesktopTheme = .black {
         didSet { refreshChrome() }
     }
     override init(frame frameRect: NSRect) {
@@ -576,7 +513,6 @@ final class WorkspaceChromeButton: NSButton {
 
     override func mouseDown(with event: NSEvent) {
 
-
         refreshChrome()
         super.mouseDown(with: event)
         refreshChrome()
@@ -584,14 +520,14 @@ final class WorkspaceChromeButton: NSButton {
 
     func refreshChrome() {
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            DesktopThemeChrome.apply(to: layer, theme: desktopTheme,
+            WorkspaceTouchBarStyle.applyItemChrome(to: layer,
                                     highlighted: isHighlighted, enabled: isEnabled)
             if role != .standard && !isHighlighted {
                 layer?.backgroundColor = NSColor.clear.cgColor
             }
         }
         if image?.isTemplate != false {
-            let color: NSColor = desktopTheme == .glass ? .labelColor : .white
+            let color = NSColor.white
             contentTintColor = role == .settings && !isHighlighted ? color.withAlphaComponent(0.65) : color
         }
     }
@@ -610,8 +546,6 @@ final class WorkspaceChromeButton: NSButton {
         refreshChrome()
     }
 }
-
-
 
 @MainActor
 final class WorkspaceReturnItemView: NSView {
@@ -683,16 +617,14 @@ final class WorkspaceTouchBarContentView: NSView {
         self.quotaView = quotaView
         self.customView = customView
         super.init(frame: .zero)
-        collapseButton.image = NSImage(systemSymbolName: "chevron.down", accessibilityDescription: "隐藏 ToubarReplace")
-        collapseButton.contentTintColor = .white
-        collapseButton.isBordered = false
+        collapseButton.image = TouchBarGlyph.collapse
+        collapseButton.bezelStyle = .rounded
         collapseButton.imagePosition = .imageOnly
         collapseButton.target = self
         collapseButton.action = #selector(collapse)
         collapseButton.setAccessibilityLabel("隐藏 ToubarReplace")
         collapseButton.setAccessibilityIdentifier("ToubarReplace.TouchBar.Collapse")
         addSubview(collapseButton)
-
 
         setContentHuggingPriority(.defaultLow, for: .horizontal)
         setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -702,6 +634,7 @@ final class WorkspaceTouchBarContentView: NSView {
         trayView.wantsLayer = true
         trayView.layer?.backgroundColor =
             WorkspaceTouchBarStyle.trayBackground.cgColor
+        trayView.layer?.cornerCurve = .continuous
         trayView.layer?.cornerRadius = WorkspaceTouchBarStyle.trayCornerRadius
         addSubview(trayView)
 
@@ -719,7 +652,6 @@ final class WorkspaceTouchBarContentView: NSView {
     }
 
     override var intrinsicContentSize: NSSize {
-
 
         NSSize(
             width: WorkspaceTouchBarLayout.preferredTrayWidth(),
@@ -789,7 +721,6 @@ final class WorkspaceTouchBarContentView: NSView {
     @objc private func collapse() { onCollapse?() }
 }
 
-
 @MainActor
 final class WorkspaceCustomAppsView: NSView {
     private let emptyButton = WorkspaceChromeButton()
@@ -797,15 +728,6 @@ final class WorkspaceCustomAppsView: NSView {
     private var iconButtons: [WorkspaceChromeButton] = []
     private var apps: [CustomWorkspaceApp] = []
     private var slotViews: [NSView] = []
-    private var desktopTheme: DesktopTheme = .black
-
-    func setDesktopTheme(_ theme: DesktopTheme) {
-        guard desktopTheme != theme else { return }
-        desktopTheme = theme
-        ([emptyButton, settingsButton] + iconButtons).forEach { $0.desktopTheme = theme }
-    }
-
-
     var onOpenSettings: (() -> Void)?
     var onOpenCustomApp: ((CustomWorkspaceApp) -> Void)?
 
@@ -883,8 +805,6 @@ final class WorkspaceCustomAppsView: NSView {
         settingsButton.isHidden ? .zero : settingsButton.frame
     }
 
-
-
     func layoutEqualSlots(in region: NSRect) {
         guard region.width > 1, region.height > 1, !slotViews.isEmpty else {
             return
@@ -913,7 +833,6 @@ final class WorkspaceCustomAppsView: NSView {
         button.role = .application
         button.image = WorkspaceTouchBarStyle.customAppIcon(for: app)
         button.contentTintColor = nil
-        button.desktopTheme = desktopTheme
         button.toolTip = "打开 \(app.displayName)"
         button.setAccessibilityLabel(app.displayName)
         button.tag = index
@@ -932,22 +851,16 @@ final class WorkspaceCustomAppsView: NSView {
     }
 }
 
-
 @MainActor
-final class QuotaVerticalBarView: NSView {
-    var desktopTheme: DesktopTheme = .black
-    private var valueLabel: NSTextField?
+final class QuotaMetricView: NSView {
+    private let valueLabel = NSTextField(labelWithString: "")
     private let caption = NSTextField(labelWithString: "")
-    private var metric = QuotaBarMetric(
-        ratio: nil,
-        caption: "",
-        valueText: "—",
-        isHighlighted: false
-    )
-    private var fillColor = NSColor.white
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
+        valueLabel.alignment = .center
+        valueLabel.lineBreakMode = .byClipping
+        addSubview(valueLabel)
         caption.font = WorkspaceTouchBarStyle.microFont
         caption.textColor = WorkspaceTouchBarStyle.secondaryTextColor
         caption.alignment = .center
@@ -960,34 +873,13 @@ final class QuotaVerticalBarView: NSView {
         fatalError("init(coder:) has not been implemented")
     }
 
-    func display(
-        _ metric: QuotaBarMetric,
-        fillColor: NSColor,
-        style: QuotaMetricDisplayStyle = .bars,
-        textColor: NSColor? = nil
-    ) {
-        self.metric = metric
-        self.fillColor = fillColor
+    func display(_ metric: QuotaMetric, color: NSColor? = nil) {
+        let secondary = WorkspaceTouchBarStyle.secondaryTextColor
+        let primary = color ?? (WorkspaceTouchBarStyle.primaryTextColor)
         caption.stringValue = metric.caption
-        let secondary = desktopTheme == .glass ? NSColor.secondaryLabelColor : WorkspaceTouchBarStyle.secondaryTextColor
         caption.textColor = metric.isHighlighted ? WorkspaceTouchBarStyle.amberAccent : secondary
-        if style == .percent {
-            let label = valueLabel ?? NSTextField(labelWithString: "")
-            if valueLabel == nil {
-                label.alignment = .center
-                label.lineBreakMode = .byClipping
-                addSubview(label)
-                valueLabel = label
-            }
-            let color = metric.isHighlighted ? WorkspaceTouchBarStyle.amberAccent
-                : (metric.valueText == "—" ? secondary : (textColor ?? fillColor))
-            label.attributedStringValue = formattedValue(metric.valueText, color: color)
-        } else {
-            valueLabel?.removeFromSuperview()
-            valueLabel = nil
-        }
-        needsDisplay = true
-        needsLayout = true
+        let foreground = metric.isHighlighted ? WorkspaceTouchBarStyle.amberAccent : (metric.isAvailable ? primary : secondary)
+        valueLabel.attributedStringValue = formattedValue(metric.valueText, color: foreground)
     }
 
     private func formattedValue(_ value: String, color: NSColor) -> NSAttributedString {
@@ -1015,7 +907,7 @@ final class QuotaVerticalBarView: NSView {
         super.layout()
         let captionHeight = Self.captionHeight
         caption.frame = NSRect(x: 0, y: 0, width: bounds.width, height: captionHeight)
-        valueLabel?.frame = NSRect(
+        valueLabel.frame = NSRect(
             x: 0,
             y: captionHeight,
             width: bounds.width,
@@ -1023,67 +915,42 @@ final class QuotaVerticalBarView: NSView {
         )
     }
 
-    override func draw(_ dirtyRect: NSRect) {
-        super.draw(dirtyRect)
-        guard valueLabel == nil, bounds.width > 1, bounds.height > 1 else { return }
-        let width = min(max(floor(bounds.width * 0.42), 6), 10)
-        let height = max(bounds.height - Self.captionHeight - 1, 8)
-        let track = NSRect(x: floor((bounds.width - width) / 2), y: Self.captionHeight,
-                           width: width, height: height)
-        let trackColor = desktopTheme == .glass ? NSColor.labelColor : .white
-        trackColor.withAlphaComponent(0.14).setFill()
-        NSBezierPath(roundedRect: track, xRadius: 2, yRadius: 2).fill()
-        var fill = track
-        let ratio = min(max(metric.ratio ?? 0, 0), 1)
-        fill.size.height = max(floor(height * ratio), 2)
-        (metric.ratio == nil ? fillColor.withAlphaComponent(0.28) : fillColor).setFill()
-        NSBezierPath(roundedRect: fill, xRadius: 2, yRadius: 2).fill()
-    }
 }
 
 @MainActor
 final class QuotaProviderGroupView: NSView {
-    var desktopTheme: DesktopTheme = .black {
-        didSet {
-            guard oldValue != desktopTheme else { return }
-            fiveHourBar.desktopTheme = desktopTheme
-            weeklyBar.desktopTheme = desktopTheme
-            resetBar.desktopTheme = desktopTheme
-            effectiveAppearance.performAsCurrentDrawingAppearance {
-                if let state { display(state) }
-                else { refreshChrome() }
-            }
-        }
+    private let iconView = NSImageView()
+    private let separator = CALayer()
+    var followsOrdinaryGroup = false {
+        didSet { updateSeparator() }
     }
 
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        effectiveAppearance.performAsCurrentDrawingAppearance {
-            if let state { display(state) }
-            else { refreshChrome() }
-        }
+    private func updateSeparator() {
+        separator.isHidden = !followsOrdinaryGroup || state?.isRecommended == true
     }
-    private let iconView = NSImageView()
-    private let fiveHourBar = QuotaVerticalBarView()
-    private let weeklyBar = QuotaVerticalBarView()
-    private let resetBar = QuotaVerticalBarView()
+
+    private let fiveHourView = QuotaMetricView()
+    private let weeklyView = QuotaMetricView()
+    private let resetView = QuotaMetricView()
     private(set) var state: QuotaProviderGroupState?
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
         layer?.masksToBounds = true
-        WorkspaceTouchBarStyle.applyItemChrome(
-            to: layer,
-            highlighted: false,
-            enabled: true
-        )
+        layer?.cornerCurve = .continuous
+        layer?.cornerRadius = WorkspaceTouchBarStyle.cornerRadius
+        layer?.backgroundColor = NSColor.clear.cgColor
         iconView.imageScaling = .scaleProportionallyDown
         iconView.contentTintColor = WorkspaceTouchBarStyle.primaryTextColor
         addSubview(iconView)
-        addSubview(fiveHourBar)
-        addSubview(weeklyBar)
-        addSubview(resetBar)
+        separator.backgroundColor = WorkspaceTouchBarStyle.dividerColor.cgColor
+        separator.actions = ["position": NSNull(), "bounds": NSNull(), "hidden": NSNull()]
+        separator.isHidden = true
+        layer?.addSublayer(separator)
+        addSubview(fiveHourView)
+        addSubview(weeklyView)
+        addSubview(resetView)
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
     }
@@ -1097,17 +964,15 @@ final class QuotaProviderGroupView: NSView {
         self.state = state
         iconView.image = WorkspaceTouchBarStyle.providerIcon(
             for: state.provider,
-            foregroundColor: desktopTheme == .glass ? .labelColor : WorkspaceTouchBarStyle.primaryTextColor
+            foregroundColor: WorkspaceTouchBarStyle.primaryTextColor
         )
-        iconView.contentTintColor = desktopTheme == .glass ? .labelColor : WorkspaceTouchBarStyle.primaryTextColor
-        let style = WorkspacePreferences.quotaMetricDisplayStyle
-        weeklyBar.isHidden = false
-        resetBar.isHidden = state.balance != nil
+        iconView.contentTintColor = WorkspaceTouchBarStyle.primaryTextColor
+        resetView.isHidden = state.balance != nil
         if let balance = state.balance {
-            fiveHourBar.isHidden = true
-            weeklyBar.display(QuotaBarMetric(ratio: nil, caption: balance.caption,
-                                             valueText: balance.valueText, isHighlighted: false),
-                              fillColor: WorkspaceTouchBarStyle.resetBarColor, style: .percent)
+            fiveHourView.isHidden = true
+            weeklyView.display(QuotaMetric(caption: balance.caption,
+                                           value: balance.valueText, isHighlighted: false),
+                              color: WorkspaceTouchBarStyle.balanceColor)
             toolTip = state.tooltip
             setAccessibilityLabel("\(state.title) 额度，\(balance.caption) \(balance.valueText)")
             refreshChrome()
@@ -1115,29 +980,12 @@ final class QuotaProviderGroupView: NSView {
             return
         }
 
-        fiveHourBar.isHidden = !state.fiveHour.isAvailable
+        fiveHourView.isHidden = !state.fiveHour.isAvailable
         if state.fiveHour.isAvailable {
-            fiveHourBar.display(
-                state.fiveHour,
-                fillColor: state.fiveHour.isHighlighted
-                    ? WorkspaceTouchBarStyle.amberAccent
-                    : (desktopTheme == .glass ? .labelColor : .white),
-                style: style
-            )
+            fiveHourView.display(state.fiveHour)
         }
-        weeklyBar.display(
-            state.weekly,
-            fillColor: state.weekly.isHighlighted
-                ? WorkspaceTouchBarStyle.amberAccent
-                : (desktopTheme == .glass ? .labelColor : .white),
-            style: style
-        )
-        resetBar.display(
-            state.reset,
-            fillColor: WorkspaceTouchBarStyle.resetBarColor,
-            style: style,
-            textColor: desktopTheme == .glass ? .labelColor : WorkspaceTouchBarStyle.primaryTextColor
-        )
+        weeklyView.display(state.weekly)
+        resetView.display(state.reset, color: WorkspaceTouchBarStyle.countdownColor)
         toolTip = state.tooltip
         setAccessibilityLabel("\(state.title) 额度")
         refreshChrome()
@@ -1152,159 +1000,46 @@ final class QuotaProviderGroupView: NSView {
         layer?.contentsScale = scale
         guard bounds.width > 1, bounds.height > 1 else { return }
 
-        let pad: CGFloat = 5
-        let iconSize = min(WorkspaceTouchBarStyle.agentIconSize - 4, bounds.height - 8)
+        separator.frame = CGRect(x: 0, y: floor((bounds.height - 16) / 2), width: 1, height: 16)
+        let pad: CGFloat = 6
+        let iconSize = min(WorkspaceTouchBarStyle.agentIconSize - 2, bounds.height - 6)
         iconView.frame = NSRect(
             x: pad,
             y: floor((bounds.height - iconSize) / 2),
             width: iconSize,
             height: iconSize
         )
-        let barsX = iconView.frame.maxX + 4
-        let barsWidth = max(bounds.width - barsX - 4, 24)
-        let showFiveHour = state?.fiveHour.isAvailable == true
-        let barCount: CGFloat = showFiveHour ? 3 : 2
-        let barWidth = floor(barsWidth / barCount)
-        let barHeight = max(bounds.height - 4, 16)
-        let barY = floor((bounds.height - barHeight) / 2)
-        if state?.balance != nil {
-            fiveHourBar.frame = .zero
-            resetBar.frame = .zero
-            weeklyBar.frame = NSRect(x: barsX, y: barY, width: barsWidth, height: barHeight)
-            return
-        }
-        if showFiveHour {
-            fiveHourBar.frame = NSRect(
-                x: barsX,
-                y: barY,
-                width: barWidth,
-                height: barHeight
-            )
-            weeklyBar.frame = NSRect(
-                x: barsX + barWidth,
-                y: barY,
-                width: barWidth,
-                height: barHeight
-            )
-            resetBar.frame = NSRect(
-                x: barsX + barWidth * 2,
-                y: barY,
-                width: max(barsWidth - barWidth * 2, 8),
-                height: barHeight
-            )
-        } else {
-            fiveHourBar.frame = .zero
-            weeklyBar.frame = NSRect(
-                x: barsX,
-                y: barY,
-                width: barWidth,
-                height: barHeight
-            )
-            resetBar.frame = NSRect(
-                x: barsX + barWidth,
-                y: barY,
-                width: max(barsWidth - barWidth, 8),
-                height: barHeight
-            )
+        let start = iconView.frame.maxX + 2
+        let width = max(bounds.width - start - 4, 24)
+        let height = min(bounds.height, 24)
+        let visible = [fiveHourView, weeklyView, resetView].filter { !$0.isHidden }
+        let column = floor(width / CGFloat(visible.count))
+        for (index, view) in visible.enumerated() {
+            let offset = CGFloat(index) * column
+            view.frame = NSRect(x: start + offset, y: floor((bounds.height - height) / 2),
+                                width: index == visible.count - 1 ? width - offset : column, height: height)
         }
     }
 
     private func refreshChrome() {
-        effectiveAppearance.performAsCurrentDrawingAppearance {
-            DesktopThemeChrome.apply(to: layer, theme: desktopTheme)
-        }
-        if state?.isRecommended == true {
-            layer?.borderWidth = 1
-            layer?.borderColor = WorkspaceTouchBarStyle.amberAccent
-                .withAlphaComponent(0.7).cgColor
-        }
-    }
-}
+        updateSeparator()
+        layer?.borderWidth = state?.isRecommended == true ? 1 : 0
+        layer?.borderColor = WorkspaceTouchBarStyle.amberAccent.withAlphaComponent(0.7).cgColor
 
-struct QuotaScrollState: Equatable {
-    let viewportWidth: CGFloat
-    let contentWidth: CGFloat
-    let offset: CGFloat
+    }
 }
 
 @MainActor
 final class QuotaPlateView: NSView {
-    private var desktopTheme: DesktopTheme = .black
-
-    func setDesktopTheme(_ theme: DesktopTheme) {
-        guard desktopTheme != theme else { return }
-        desktopTheme = theme
-        emptyLabel.textColor = theme == .glass ? .secondaryLabelColor : WorkspaceTouchBarStyle.secondaryTextColor
-        groupViews.forEach { $0.desktopTheme = theme }
-    }
     private let emptyLabel = NSTextField(labelWithString: "暂无用量数据")
     private let scrollView = NSScrollView()
     private let documentView = NSView()
     private(set) var groupViews: [QuotaProviderGroupView] = []
-    private var state = QuotaBoardState.empty
-    private var displayedStyle: QuotaMetricDisplayStyle?
+    private var state: QuotaBoardState?
     private var leadingProvider: QuotaProviderID?
     private var pendingScrollReset = false
     private(set) var contentWidth: CGFloat = 0
     private(set) var needsHorizontalScroll = false
-    private var mirroredScrollState: QuotaScrollState?
-    private var lastPublishedScrollState: QuotaScrollState?
-    private var isLayingOut = false
-    var onScrollStateChanged: ((QuotaScrollState) -> Void)? {
-        didSet {
-            let clip = scrollView.contentView
-            if oldValue == nil, onScrollStateChanged != nil {
-                clip.postsBoundsChangedNotifications = true
-                NotificationCenter.default.addObserver(
-                    self, selector: #selector(scrollBoundsChanged(_:)),
-                    name: NSView.boundsDidChangeNotification, object: clip
-                )
-            } else if oldValue != nil, onScrollStateChanged == nil {
-                NotificationCenter.default.removeObserver(self, name: NSView.boundsDidChangeNotification, object: clip)
-            }
-            lastPublishedScrollState = nil
-            publishScrollState()
-        }
-    }
-
-    func mirrorScrollState(_ state: QuotaScrollState?) {
-        if let state, state.viewportWidth <= 1 { return }
-        guard mirroredScrollState != state else { return }
-        let geometryChanged = mirroredScrollState?.viewportWidth != state?.viewportWidth
-            || mirroredScrollState?.contentWidth != state?.contentWidth
-        mirroredScrollState = state
-        if geometryChanged {
-            needsLayout = true
-            layoutSubtreeIfNeeded()
-        } else {
-            applyMirroredScrollPosition()
-        }
-    }
-
-    private func applyMirroredScrollPosition() {
-        guard let state = mirroredScrollState, bounds.width > 1 else { return }
-        let scale = bounds.width / state.viewportWidth
-        let offset = min(max(state.offset * scale, 0), max(contentWidth - bounds.width, 0))
-        guard offset != scrollView.contentView.bounds.minX else { return }
-        scrollView.contentView.scroll(to: NSPoint(x: offset, y: 0))
-        scrollView.reflectScrolledClipView(scrollView.contentView)
-    }
-
-    private func publishScrollState() {
-        guard let onScrollStateChanged, !isLayingOut,
-              scrollView.contentView.bounds.width > 1 else { return }
-        let viewportWidth = scrollView.contentView.bounds.width
-        let state = QuotaScrollState(viewportWidth: viewportWidth, contentWidth: contentWidth,
-            offset: min(max(scrollView.contentView.bounds.minX, 0), max(contentWidth - viewportWidth, 0)))
-        guard state != lastPublishedScrollState else { return }
-        lastPublishedScrollState = state
-        onScrollStateChanged(state)
-    }
-
-    @objc private func scrollBoundsChanged(_ notification: Notification) {
-        publishScrollState()
-    }
-
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
@@ -1352,10 +1087,7 @@ final class QuotaPlateView: NSView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     func display(_ state: QuotaBoardState) {
-        let style = WorkspacePreferences.quotaMetricDisplayStyle
-        guard self.state != state || displayedStyle != style else { return }
-        let styleChanged = displayedStyle != style
-        displayedStyle = style
+        guard self.state != state else { return }
         self.state = state
         let newLeading = state.groups.first?.provider
         if newLeading != leadingProvider {
@@ -1371,8 +1103,8 @@ final class QuotaPlateView: NSView {
         toolTip = state.isEmpty ? "请检查「设置 → 用量」中的订阅和 OpenUsage 数据" : nil
         for group in state.groups {
             let view = retainedViews.removeValue(forKey: group.provider) ?? QuotaProviderGroupView()
-            view.desktopTheme = desktopTheme
-            if view.state != group || styleChanged { view.display(group) }
+            if view.state != group { view.display(group) }
+            view.followsOrdinaryGroup = groupViews.last?.state?.isRecommended == false
             if view.superview == nil { documentView.addSubview(view) }
             groupViews.append(view)
         }
@@ -1383,11 +1115,6 @@ final class QuotaPlateView: NSView {
     override func layout() {
         super.layout()
         guard bounds.width > 1, bounds.height > 1 else { return }
-        isLayingOut = true
-        defer {
-            isLayingOut = false
-            publishScrollState()
-        }
         emptyLabel.frame = bounds
         scrollView.frame = bounds
         guard !groupViews.isEmpty else {
@@ -1409,11 +1136,10 @@ final class QuotaPlateView: NSView {
             $0.state?.fiveHour.isAvailable != false
         }
         let arrangement = WorkspaceTouchBarLayout.quotaScrollArrangement(
-            plateWidth: mirroredScrollState?.viewportWidth ?? bounds.width,
+            plateWidth: bounds.width,
             showsFiveHourPerGroup: showsFiveHour
         )
-        let scale = mirroredScrollState.map { bounds.width / $0.viewportWidth } ?? 1
-        contentWidth = arrangement.contentWidth * scale
+        contentWidth = arrangement.contentWidth
         needsHorizontalScroll = arrangement.needsScroll
         scrollView.horizontalScrollElasticity = arrangement.needsScroll
             ? .allowed
@@ -1425,7 +1151,7 @@ final class QuotaPlateView: NSView {
             height: bounds.height
         )
         var x: CGFloat = 0
-        let spacing = WorkspaceTouchBarLayout.quotaGroupSpacing * scale
+        let spacing = WorkspaceTouchBarLayout.quotaGroupSpacing
         for (index, view) in groupViews.enumerated() {
             let groupWidth = index < arrangement.groupWidths.count
                 ? arrangement.groupWidths[index]
@@ -1433,18 +1159,14 @@ final class QuotaPlateView: NSView {
             view.frame = NSRect(
                 x: x,
                 y: 0,
-                width: groupWidth * scale,
+                width: groupWidth,
                 height: bounds.height
             )
-            x += groupWidth * scale + spacing
+            x += groupWidth + spacing
         }
-        if mirroredScrollState != nil {
-            applyMirroredScrollPosition()
-        } else {
-            let offset = min(max(previousOffset, 0), max(contentWidth - bounds.width, 0))
-            if scrollView.contentView.bounds.minX != offset {
-                scrollView.contentView.scroll(to: NSPoint(x: offset, y: 0))
-            }
+        let offset = min(max(previousOffset, 0), max(contentWidth - bounds.width, 0))
+        if scrollView.contentView.bounds.minX != offset {
+            scrollView.contentView.scroll(to: NSPoint(x: offset, y: 0))
         }
     }
 }
@@ -1528,16 +1250,9 @@ final class WorkspaceTouchBarController: NSObject, NSTouchBarDelegate {
     var onToggleWorkspace: (() -> Void)?
     var onCollapse: (() -> Void)?
 
-    var onQuotaScrollStateChanged: ((QuotaScrollState) -> Void)? {
-        didSet { quotaPlate.onScrollStateChanged = onQuotaScrollStateChanged }
-    }
-
     override init() {
         super.init()
         touchBar.delegate = self
-
-
-
 
         touchBar.escapeKeyReplacementItemIdentifier = ItemIdentifier.back
         touchBar.defaultItemIdentifiers = [ItemIdentifier.content]
@@ -1562,10 +1277,6 @@ final class WorkspaceTouchBarController: NSObject, NSTouchBarDelegate {
             self?.onOpenCustomApp?(app)
         }
 
-    }
-
-    func reloadRegionLayout() {
-        contentView.setNeedsRegionLayout()
     }
 
     func reloadCustomAppsFromPreferences() {

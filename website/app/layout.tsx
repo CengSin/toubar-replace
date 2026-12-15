@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import "./globals.css";
-import { SITE, THEME_KEY } from "@/lib/site";
+import { SITE } from "@/lib/site";
 
 const siteUrl = process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3000";
 
@@ -37,17 +37,6 @@ export const metadata: Metadata = {
   },
 };
 
-const themeScript = `(() => {
-  const root = document.documentElement;
-  root.dataset.systemTheme = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
-  try {
-    const theme = localStorage.getItem(${JSON.stringify(THEME_KEY)});
-    if (theme === "light" || theme === "dark") {
-      root.dataset.theme = theme;
-    }
-  } catch {}
-})();`;
-
 const jsonLd = {
   "@context": "https://schema.org",
   "@type": "SoftwareApplication",
@@ -64,9 +53,8 @@ const jsonLd = {
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    <html lang="zh-CN" suppressHydrationWarning>
+    <html lang="zh-CN">
       <head>
-        <script dangerouslySetInnerHTML={{ __html: themeScript }} />
         <script
           type="application/ld+json"
           dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}

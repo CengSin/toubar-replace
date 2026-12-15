@@ -15,7 +15,7 @@ enum ToubarReplaceSmokeTest {
         }
 
         var failures: [String] = []
-        failures.append(contentsOf: await DesktopThemeSmokeTest.failures())
+        failures.append(contentsOf: WorkspaceAppearanceSmokeTest.failures())
         failures.append(contentsOf: DesktopCapsuleSmokeTest.failures())
         failures.append(contentsOf: await TouchBarCaptureSmokeTest.failures())
         failures.append(contentsOf: await TouchBarPresentationRecoverySmokeTest.failures())
@@ -39,45 +39,6 @@ enum ToubarReplaceSmokeTest {
         } catch {
             failures.append("a completed app launch must ignore a late timeout")
         }
-        let glassKey = TouchBarPreferences.glassThemeKey
-        let savedGlass = UserDefaults.standard.object(forKey: glassKey)
-        defer {
-            if let savedGlass { UserDefaults.standard.set(savedGlass, forKey: glassKey) }
-            else { UserDefaults.standard.removeObject(forKey: glassKey) }
-        }
-        UserDefaults.standard.removeObject(forKey: glassKey)
-        expect(!TouchBarPreferences.glassThemeEnabled,
-               "missing glass preference must preserve black theme", failures: &failures)
-        for enabled in [true, false] {
-            TouchBarPreferences.glassThemeEnabled = enabled
-            expect(TouchBarPreferences.glassThemeEnabled == enabled,
-                   "manual glass preference must persist", failures: &failures)
-            for supported in [true, false] {
-                expect(DesktopThemePolicy.effectiveTheme(enabled: enabled, supportsGlass: supported)
-                       == (enabled && supported ? .glass : .black),
-                       "theme must depend only on manual choice and OS support", failures: &failures)
-            }
-        }
-        let themeKey = TouchBarPreferences.desktopThemeKey
-        let savedTheme = UserDefaults.standard.object(forKey: themeKey)
-        defer {
-            if let savedTheme { UserDefaults.standard.set(savedTheme, forKey: themeKey) }
-            else { UserDefaults.standard.removeObject(forKey: themeKey) }
-        }
-        UserDefaults.standard.removeObject(forKey: themeKey)
-        TouchBarPreferences.glassThemeEnabled = true
-        expect(TouchBarPreferences.desktopTheme == .glass,
-               "an existing glass checkbox must migrate to the glass theme", failures: &failures)
-        TouchBarPreferences.desktopTheme = .smoke
-        expect(TouchBarPreferences.desktopTheme == .smoke && !TouchBarPreferences.glassThemeEnabled,
-               "choosing smoke must persist and clear the legacy glass flag", failures: &failures)
-        for theme in DesktopTheme.allCases {
-            expect(DesktopThemePolicy.effectiveTheme(preferred: theme, supportsGlass: false)
-                   == (theme == .glass ? .black : theme)
-                   && DesktopThemePolicy.effectiveTheme(preferred: theme, supportsGlass: true) == theme,
-                   "only glass depends on OS support; smoke works everywhere", failures: &failures)
-        }
-
         let guardSuite = "ToubarReplace.smoke.presentationModeGuard"
         if let defaults = UserDefaults(suiteName: guardSuite) {
             defaults.removePersistentDomain(forName: guardSuite)
@@ -99,41 +60,15 @@ enum ToubarReplaceSmokeTest {
             defaults.removePersistentDomain(forName: guardSuite)
         }
 
-        if let space = CGColorSpace(name: CGColorSpace.sRGB),
-           let context = CGContext(data: nil, width: 2, height: 1, bitsPerComponent: 8, bytesPerRow: 8,
-                                   space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) {
-            context.setFillColor(CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1))
-            context.fill(CGRect(x: 0, y: 0, width: 1, height: 1))
-            context.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
-            context.fill(CGRect(x: 1, y: 0, width: 1, height: 1))
-            let keyed = context.makeImage().flatMap(MirrorSmokeFrameKeyer.keyed)
-            let bytes = (keyed?.dataProvider?.data).map { $0 as Data } ?? Data()
-            expect(bytes.count >= 8 && bytes[3] == 0 && bytes[7] == 255,
-                   "smoke keying must make black transparent and keep white opaque", failures: &failures)
-        }
-        let shareKey = "ToubarReplace.workspace.quotaShare"
-        let savedShare = UserDefaults.standard.object(forKey: shareKey)
-        defer {
-            if let savedShare { UserDefaults.standard.set(savedShare, forKey: shareKey) }
-            else { UserDefaults.standard.removeObject(forKey: shareKey) }
-        }
-        UserDefaults.standard.removeObject(forKey: shareKey)
-        expect(WorkspacePreferences.quotaShare == 0.70,
-               "missing quota share must default to 70 percent", failures: &failures)
-        for share in [0.30, 0.50, 0.75] {
-            WorkspacePreferences.quotaShare = share
-            let zones = WorkspaceTouchBarLayout.trayZoneFrames(
-                tray: NSRect(x: 0, y: 0, width: 956, height: 30))
-            expect(abs(zones.quota.width - floor(944 * share)) < 0.5
-                    && zones.apps.maxX == 944 && WorkspacePreferences.quotaShare == share,
-                   "quota slider must persist and allocate both zones without overflow", failures: &failures)
-        }
-        expect(WorkspacePreferences.clampedQuotaShare(-1) == 0.30
-                && WorkspacePreferences.clampedQuotaShare(2) == 0.75
-                && WorkspacePreferences.clampedQuotaShare(.nan) == 0.70,
-               "invalid quota shares must clamp safely", failures: &failures)
-        WorkspacePreferences.quotaShare = 0.70
-
+        let physicalTray = WorkspaceTouchBarLayout.trayFrame(in: NSRect(x: 0, y: 0, width: 956, height: 30))
+        let fixedZones = WorkspaceTouchBarLayout.trayZoneFrames(tray: physicalTray)
+        let quotaWidth = WorkspaceTouchBarLayout.zoneContentRect(fixedZones.quota).width
+        let appWidth = WorkspaceTouchBarLayout.zoneContentRect(fixedZones.apps).width
+        let fourCards = WorkspaceTouchBarLayout.quotaScrollArrangement(plateWidth: quotaWidth, groupCount: 4)
+        expect(fixedZones.quota.width == floor((physicalTray.width - 12) * 0.6)
+            && fixedZones.apps.maxX == physicalTray.maxX - 12 && fourCards.needsScroll
+            && WorkspaceTouchBarLayout.equalSlotWidth(regionWidth: appWidth, slotCount: 6) >= 36,
+            "固定 6:4 布局应允许四张三指标卡横滑并容纳六个应用区按钮", failures: &failures)
 
         expect(
             TouchBarWindowMetrics.defaultSize
@@ -355,25 +290,25 @@ enum ToubarReplaceSmokeTest {
         }
         expect(
             WorkspaceTouchBarLayout.totalUnits == 10
-                && WorkspaceTouchBarLayout.quotaUnits == 7
-                && WorkspaceTouchBarLayout.appsUnits == 3
+                && WorkspaceTouchBarLayout.quotaUnits == 6
+                && WorkspaceTouchBarLayout.appsUnits == 4
                 && WorkspaceTouchBarLayout.minimumContentWidth == 400
                 && WorkspaceTouchBarLayout.designReferenceBarWidth == 1_010
                 && WorkspaceTouchBarLayout.maximumContentWidth == 1_010
                 && WorkspaceTouchBarLayout.switcherWidth == 44
                 && WorkspaceTouchBarLayout.zoneContentInset == 6
-                && WorkspaceTouchBarLayout.slotVerticalInset == 3
+                && WorkspaceTouchBarLayout.slotVerticalInset == 2
                 && WorkspaceTouchBarLayout.trayTrailingSafeInset == 12
                 && WorkspaceTouchBarLayout.quotaGroupMinimumWidth == 144
-                && WorkspaceTouchBarLayout.quotaGroupTwoBarMinimumWidth == 104
+                && WorkspaceTouchBarLayout.quotaGroupTwoMetricMinimumWidth == 104
                 && WorkspaceTouchBarLayout.quotaGroupSpacing == 4
                 && WorkspaceTouchBarStyle.controlHeight == 30
-                && WorkspaceTouchBarStyle.cornerRadius == 7
+                && WorkspaceTouchBarStyle.cornerRadius == 8
                 && WorkspaceTouchBarStyle.trayCornerRadius == 8
                 && WorkspaceTouchBarStyle.agentIconSize == 22
                 && WorkspaceTouchBarStyle.itemSpacing == 6
                 && WorkspaceTouchBarStyle.canvasInset == 4,
-            "Workspace quota 7|3 geometry must stay stable",
+            "Workspace quota 6|4 geometry must stay stable",
             failures: &failures
         )
         let settingsPreferred = WorkspaceTouchBarLayout.preferredContentSize(
@@ -435,7 +370,7 @@ enum ToubarReplaceSmokeTest {
                         + WorkspaceTouchBarStyle.canvasInset * 2
                         - WorkspaceTouchBarLayout.designReferenceBarWidth
                 ) < 2,
-            "full bar strip: switcher outside; quota 7/10; apps 3/10",
+            "full bar strip: switcher outside; quota 6/10; apps 4/10",
             failures: &failures
         )
         expect(
@@ -523,7 +458,7 @@ enum ToubarReplaceSmokeTest {
         )
         expect(
             abs(fullStrip.quota.width - expectedFullQuota) < 1,
-            "quota region must be 7/10 of usable tray",
+            "quota region must be 6/10 of usable tray",
             failures: &failures
         )
         expect(
@@ -713,10 +648,10 @@ enum ToubarReplaceSmokeTest {
                 })
                 && boardState.groups.contains(where: {
                     $0.provider == .grokBots
-                        && $0.reset.ratio == nil
+                        && !$0.reset.isAvailable
                         && $0.reset.valueText == "—"
                 }),
-            "quota board must promote the recommended pool to the front, show every pool as three bars, and time reset from the weekly window",
+            "quota board must promote the recommended pool to the front, display remaining percentages, and time reset from the weekly window",
             failures: &failures
         )
         let hiddenCodex = QuotaBoardState.from(
@@ -771,29 +706,10 @@ enum ToubarReplaceSmokeTest {
         weeklyOnlyPlate.layoutSubtreeIfNeeded()
         expect(
             weeklyOnlyPlate.groupViews.count == 1
-                && abs(
-                    weeklyOnlyPlate.groupViews[0].frame.width
-                        - WorkspaceTouchBarLayout.quotaGroupTwoBarMinimumWidth
-                ) < 1
-                && weeklyOnlyPlate.groupViews[0].frame.width
-                    < WorkspaceTouchBarLayout.quotaGroupMinimumWidth,
-            "a lone two-bar group must use the narrower card width",
+                && weeklyOnlyPlate.groupViews[0].frame.width == 160,
+            "a single weekly card should keep both metrics close to its icon",
             failures: &failures
         )
-        expect(
-            QuotaMetricDisplayStyle.allCases.map(\.rawValue)
-                == ["bars", "percent"],
-            "quota metric display styles include bars and percent",
-            failures: &failures
-        )
-        let previousStyle = WorkspacePreferences.quotaMetricDisplayStyle
-        WorkspacePreferences.quotaMetricDisplayStyle = .percent
-        expect(
-            WorkspacePreferences.quotaMetricDisplayStyle == .percent,
-            "quota metric display style must persist percent mode",
-            failures: &failures
-        )
-        WorkspacePreferences.quotaMetricDisplayStyle = previousStyle
         let twoGroupFit = WorkspaceTouchBarLayout.quotaScrollArrangement(
             plateWidth: 360,
             groupCount: 2
@@ -805,7 +721,7 @@ enum ToubarReplaceSmokeTest {
                 && twoGroupFit.groupWidths.allSatisfy {
                     $0 >= WorkspaceTouchBarLayout.quotaGroupMinimumWidth
                 },
-            "two three-bar groups that fit must fill the plate without scrolling",
+            "two three-metric groups that fit must fill the plate without scrolling",
             failures: &failures
         )
         let threeGroupScroll = WorkspaceTouchBarLayout.quotaScrollArrangement(
@@ -820,7 +736,7 @@ enum ToubarReplaceSmokeTest {
                         $0 - WorkspaceTouchBarLayout.quotaGroupMinimumWidth
                     ) < 0.5
                 },
-            "three three-bar groups must keep a readable width and scroll in the 4/10 plate",
+            "three three-metric groups must keep a readable width and scroll in a narrow plate",
             failures: &failures
         )
         let mixedWidths = WorkspaceTouchBarLayout.quotaScrollArrangement(
@@ -830,15 +746,16 @@ enum ToubarReplaceSmokeTest {
         expect(
             mixedWidths.needsScroll == false
                 && mixedWidths.groupWidths.count == 2
-                && abs(
-                    mixedWidths.groupWidths[1]
-                        - WorkspaceTouchBarLayout.quotaGroupTwoBarMinimumWidth
-                ) < 0.5
-                && mixedWidths.groupWidths[0]
-                    > mixedWidths.groupWidths[1] + 0.5,
-            "two-bar groups must stay narrower than three-bar groups on the plate",
+                && abs(mixedWidths.groupWidths[0] - 208.8) < 0.5
+                && abs(mixedWidths.groupWidths[1] - 147.2) < 0.5,
+            "mixed cards should distribute spare width per visible metric",
             failures: &failures
         )
+        let liveMix = WorkspaceTouchBarLayout.quotaScrollArrangement(
+            plateWidth: 614, showsFiveHourPerGroup: [true, false, false, false])
+        expect(abs(liveMix.contentWidth - 614) < 0.5
+            && liveMix.groupWidths[0] < 1.5 * liveMix.groupWidths[1],
+            "a lone short-term quota must not absorb the entire remaining width", failures: &failures)
         quotaPlate.display(boardState)
         quotaPlate.layoutSubtreeIfNeeded()
         expect(
@@ -862,7 +779,7 @@ enum ToubarReplaceSmokeTest {
                         ?? 0
                 )
                     < WorkspaceTouchBarLayout.quotaGroupMinimumWidth,
-            "quota plate must size two-bar cards narrower and scroll overflow",
+            "quota plate must size two-metric cards narrower and scroll overflow",
             failures: &failures
         )
         let appsZone = WorkspaceTouchBarLayout.zoneContentRect(
@@ -1356,7 +1273,6 @@ enum ToubarReplaceSmokeTest {
             failures: &failures
         )
 
-
         expect(
             !TouchBarHardwareCapability.softwareWorkspaceMode(
                 canPresentSystemModal: true,
@@ -1508,7 +1424,12 @@ enum ToubarReplaceSmokeTest {
                 && keys.map { $0.accessibilityIdentifier() } == [
                     "ToubarReplace.TouchBar.Switcher", "ToubarReplace.TouchBar.Collapse"
                 ]
-                && keys.allSatisfy { $0.image != nil }
+                && keys.count == 2
+                && keys.allSatisfy { $0.isBordered && $0.image?.isTemplate == true }
+                && keys[0].image === TouchBarGlyph.workspace
+                && keys[1].image === TouchBarGlyph.collapse
+                && workspaceItemProbe.collapseButton.image === TouchBarGlyph.collapse
+                && workspaceItemProbe.collapseButton.isBordered
                 && actions == ["open", "hide"],
             "切换键与隐藏键应保持原尺寸、独立图标和操作",
             failures: &failures
@@ -1550,7 +1471,6 @@ enum ToubarReplaceSmokeTest {
             "software idle/mirror surface must stay click-through",
             failures: &failures
         )
-
 
         if TouchBarHardwareCapability.canPresentSystemModal
             && TouchBarHardwareCapability.canInstantiateDisplayStream

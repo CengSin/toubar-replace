@@ -3,22 +3,14 @@
 import Image from "next/image";
 import { useState } from "react";
 import {
-  CaretDown,
   CornersOut,
   PlayPause,
   SkipBack,
   SkipForward,
   SpeakerHigh,
-  SquaresFour,
   SunDim,
 } from "@phosphor-icons/react";
-import { TouchBar } from "@/components/touch-bar";
-
-const THEMES = [
-  { id: "black", label: "经典黑", description: "深色底板，保留触控栏的黑底外观。" },
-  { id: "smoke", label: "烟晶", description: "静态半透明材质，适用于 macOS 14 及以上。" },
-  { id: "glass", label: "液态玻璃", description: "随桌面背景变化的原生液态玻璃，需要 macOS 26 及以上。" },
-] as const;
+import { CollapseGlyph, TouchBar } from "@/components/touch-bar";
 
 const SCENES = [
   { id: "workspace", label: "工作区" },
@@ -30,14 +22,19 @@ const MEDIA_KEYS = [SkipBack, PlayPause, SkipForward, SunDim, SpeakerHigh];
 function MirrorBar() {
   return (
     <div className="mirror-preview-bar">
-      <div><SquaresFour size={17} /><CaretDown size={15} /></div>
+      <div aria-hidden="true">
+        <svg width="20" height="16" viewBox="0 0 20 16" fill="none" stroke="currentColor" strokeWidth="1.75">
+          <rect x="1" y="2" width="18" height="12" rx="2.5" />
+          <path d="M12 2v12M12 8h7" />
+        </svg>
+        <CollapseGlyph />
+      </div>
       <div>{MEDIA_KEYS.map((Icon, index) => <Icon key={index} size={17} />)}</div>
     </div>
   );
 }
 
 export function DesktopPreview() {
-  const [theme, setTheme] = useState<(typeof THEMES)[number]>(THEMES[1]);
   const [scene, setScene] = useState<(typeof SCENES)[number]["id"]>("workspace");
   const [fullscreen, setFullscreen] = useState(false);
 
@@ -63,25 +60,13 @@ export function DesktopPreview() {
       </div>
       <div className="desktop-preview-screen" aria-hidden="true" inert>
         <Image src="/images/desktop-wallpaper.webp" alt="" fill sizes="(max-width: 900px) 100vw, 720px" />
-        <div className="desktop-preview-float" data-material={theme.id} data-hidden={fullscreen}>
+        <div className="desktop-preview-float" data-hidden={fullscreen}>
           {scene === "workspace" ? <TouchBar compact /> : <MirrorBar />}
         </div>
       </div>
       <figcaption className="desktop-preview-caption">
-        <div className="segmented" role="group" aria-label="桌面外观">
-          {THEMES.map((option) => (
-            <button
-              key={option.id}
-              type="button"
-              aria-pressed={theme.id === option.id}
-              onClick={() => setTheme(option)}
-            >
-              {option.label}
-            </button>
-          ))}
-        </div>
         <p role="status">
-          {fullscreen ? "全屏时自动隐藏浮窗，退出全屏后恢复当前场景。" : theme.description}
+          {fullscreen ? "全屏时自动隐藏浮窗，退出全屏后恢复当前场景。" : "浮窗固定在屏幕底部居中，随显示分辨率自动调整尺寸。"}
         </p>
       </figcaption>
     </figure>

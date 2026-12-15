@@ -8,7 +8,7 @@ export function Desktop() {
         <div className="desktop-copy">
           <div className="section-heading">
             <h2>让触控栏来到桌面</h2>
-            <p>镜像真实 Touch Bar，保留系统 Control Strip。桌面浮窗支持经典黑、烟晶和液态玻璃。</p>
+            <p>镜像真实 Touch Bar，保留系统 Control Strip。曜石黑浮窗以冰蓝色显示重置时间，琥珀色标记推荐订阅。</p>
           </div>
           <dl className="desktop-behaviors">
             <div>
@@ -21,7 +21,7 @@ export function Desktop() {
             </div>
             <div>
               <dt><Keyboard size={22} aria-hidden /> Fn 功能键同步</dt>
-              <dd>液态玻璃工作台同步物理栏横滑。按住 Fn 可查看系统功能键，松开回到工作台。</dd>
+              <dd>按住 Fn 可查看系统功能键，松开回到工作台。</dd>
             </div>
           </dl>
         </div>

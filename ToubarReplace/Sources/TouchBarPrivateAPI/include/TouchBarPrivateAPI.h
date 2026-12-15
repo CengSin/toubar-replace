@@ -37,6 +37,7 @@ bool TBRGetCurrentSpaceForDisplay(
 );
 
 #ifdef __OBJC__
+bool TBRSetPresentationMode(NSString * _Nonnull mode);
 bool TBRCanPresentSystemModalTouchBar(void);
 void TBRSetSystemModalShowsCloseBoxWhenFrontMost(bool showsCloseBox);
 void TBRHideSystemModalCloseButton(void);

@@ -68,12 +68,11 @@ final class CapsuleValidationDelegate: NSObject, NSApplicationDelegate, NSWindow
         let root = TouchBarRootView(frame: NSRect(x: 0, y: 0, width: 900, height: 35))
         root.setScene(.workspace)
         root.setWorkspaceFallbackVisible(true)
-        let metric = QuotaBarMetric(ratio: 0.5, caption: "周", valueText: "50%", isHighlighted: false)
+        let metric = QuotaMetric(caption: "周", value: "50%", isHighlighted: false)
         let group = QuotaProviderGroupState(provider: .codex, title: "Codex", fiveHour: metric,
             weekly: metric, reset: metric, tooltip: "Codex", isRecommended: false)
         root.workspaceView.showQuota(QuotaBoardState(groups: [group], recommendedProvider: nil))
         let capsule = DesktopCapsuleView(content: root)
-        let host = DesktopGlassHostView(content: capsule, usesCapsuleShape: true)
         let panel = NSPanel(contentRect: capsule.frame, styleMask: [.borderless, .nonactivatingPanel],
                             backing: .buffered, defer: false)
         panel.isFloatingPanel = true
@@ -86,13 +85,16 @@ final class CapsuleValidationDelegate: NSObject, NSApplicationDelegate, NSWindow
         panel.ignoresMouseEvents = true
         panel.isMovableByWindowBackground = false
         panel.minSize = DesktopCapsuleLayout.minimumSize
-        panel.contentView = host
+        panel.contentView = capsule
         let controller = DesktopCapsuleController(window: panel, view: capsule)
-        controller.configure(pixelSize: CGSize(width: 1_800, height: 70), backingScaleFactor: 2)
         let screen = NSScreen.main?.frame ?? CGRect(x: 0, y: 0, width: 1_440, height: 900)
-        panel.setFrameOrigin(CGPoint(x: screen.minX + 80, y: screen.minY + 80))
-        let origin = panel.frame.origin
-        controller.start()
+        controller.configure(pixelSize: CGSize(width: 2_300, height: 70), backingScaleFactor: 2, screenFrame: screen, animated: false)
+        controller.start(waitForFirstFrame: true)
+        check(panel.alphaValue == 0, "automatic sizing must conceal the provisional frame")
+        controller.configure(pixelSize: CGSize(width: 1_800, height: 70), backingScaleFactor: 2, screenFrame: screen, animated: false)
+        controller.finishInitialSizing()
+        check(panel.alphaValue == 1 && panel.frame.size == CGSize(width: 900, height: 35)
+              && !controller.isAnimating, "first visible frame must use matched dimensions")
         controller.setExpanded(false)
         root.workspaceView.onCollapse = { controller.setExpanded(false) }
         let hideButton = root.workspaceView.subviews.compactMap { $0 as? DesktopCapsuleButton }.first
@@ -131,56 +133,49 @@ final class CapsuleValidationDelegate: NSObject, NSApplicationDelegate, NSWindow
             wakeCount += 1
             if !controller.isExpanded { controller.show() }
         }
-        let fixedPosition = TouchBarPreferences.displayPosition
         pointerGesture()
         pointerGesture(drag: true)
         check(!controller.isExpanded && panel.isVisible && panel.alphaValue == 0
-              && panel.frame.origin == origin && panel.ignoresMouseEvents
-              && TouchBarPreferences.displayPosition == fixedPosition,
-              "pointer clicks and drags must neither reveal nor move the hidden interface or change its position setting")
+              && panel.frame.midX == screen.midX && panel.frame.minY == screen.minY && panel.ignoresMouseEvents,
+              "pointer clicks and drags must neither reveal nor move the hidden interface")
 
-        for theme in DesktopTheme.allCases {
-            host.apply(theme: theme)
-            capsule.apply(theme: theme)
-            root.apply(theme: theme)
-            check(panel.isVisible && panel.alphaValue == 0 && panel.frame.size == CGSize(width: 900, height: 35),
-                  "\(theme): the hidden window must stay ordered and fully transparent at its configured size")
-            wake.wakeView.button.performClick(nil)
-            try? await Task.sleep(for: .milliseconds(80))
-            let intermediateWidth = panel.frame.width
-            let intermediateAlpha = root.superview?.alphaValue ?? 0
-            samples.append(["theme": "\(theme)", "phase": "expanding", "width": intermediateWidth,
-                            "content_alpha": intermediateAlpha, "window_alpha": panel.alphaValue])
-            check(intermediateWidth > 48 && intermediateWidth < 900 && intermediateAlpha > 0 && intermediateAlpha < 1,
-                  "\(theme): real window must expand and reveal content simultaneously")
-            try? await Task.sleep(for: .milliseconds(800))
-            check(panel.isVisible && panel.frame.size == CGSize(width: 900, height: 35)
-                  && panel.frame.origin == origin && panel.alphaValue == 1,
-                  "\(theme): expanded window must match configured total width at a fixed origin")
-            check(root.frame.size == CGSize(width: 900, height: 35) && root.superview?.alphaValue == 1
-                  && capsule.subviews.count == (theme == .smoke ? 2 : 1),
-                  "\(theme): workspace must use the full configured size without extra desktop controls")
-            check(hideButton?.accessibilityPerformPress() == true, "the Workspace hide button must handle the press")
-            try? await Task.sleep(for: .milliseconds(800))
-            check(!controller.isExpanded && panel.isVisible && panel.alphaValue == 0 && panel.frame.size == CGSize(width: 900, height: 35)
-                  && panel.frame.origin == origin && root.superview?.isHidden == true,
-                  "\(theme): the hide button must make the entire window transparent at its configured position")
-        }
+        check(panel.isVisible && panel.alphaValue == 0 && panel.frame.size == CGSize(width: 900, height: 35),
+              "the hidden window must stay ordered and fully transparent at its configured size")
+        wake.wakeView.button.performClick(nil)
+        try? await Task.sleep(for: .milliseconds(80))
+        let intermediateWidth = panel.frame.width
+        let intermediateAlpha = root.superview?.alphaValue ?? 0
+        samples.append(["phase": "expanding", "width": intermediateWidth,
+                        "content_alpha": intermediateAlpha, "window_alpha": panel.alphaValue])
+        check(intermediateWidth > 48 && intermediateWidth < 900 && intermediateAlpha > 0 && intermediateAlpha < 1,
+              "real window must expand and reveal content simultaneously")
+        try? await Task.sleep(for: .milliseconds(800))
+        check(panel.isVisible && panel.frame.size == CGSize(width: 900, height: 35)
+              && panel.frame.midX == screen.midX && panel.frame.minY == screen.minY && panel.alphaValue == 1,
+              "expanded window must match configured total width at a fixed origin")
+        check(root.frame.size == CGSize(width: 900, height: 35) && root.superview?.alphaValue == 1
+              && capsule.subviews.count == 1,
+              "workspace must use the full configured size without extra desktop controls")
+        check(hideButton?.accessibilityPerformPress() == true, "the Workspace hide button must handle the press")
+        try? await Task.sleep(for: .milliseconds(800))
+        check(!controller.isExpanded && panel.isVisible && panel.alphaValue == 0 && panel.frame.size == CGSize(width: 900, height: 35)
+              && panel.frame.midX == screen.midX && panel.frame.minY == screen.minY && root.superview?.isHidden == true,
+              "the hide button must make the entire window transparent at its configured position")
 
         controller.toggle()
         try? await Task.sleep(for: .milliseconds(80))
         controller.toggle()
-        check(panel.isVisible && panel.alphaValue == 0 && !controller.isAnimating && panel.frame.origin == origin,
+        check(panel.isVisible && panel.alphaValue == 0 && !controller.isAnimating && panel.frame.midX == screen.midX && panel.frame.minY == screen.minY,
               "hiding during a reveal must immediately make the window transparent and cancel the animation")
         try? await Task.sleep(for: .milliseconds(800))
         check(panel.isVisible && panel.alphaValue == 0, "a cancelled reveal must stay transparent after its animation deadline")
-        controller.configure(pixelSize: CGSize(width: 2_000, height: 140), backingScaleFactor: 2)
-        check(panel.isVisible && panel.alphaValue == 0 && panel.frame.origin == origin,
+        controller.configure(pixelSize: CGSize(width: 2_000, height: 140), backingScaleFactor: 2, screenFrame: screen, animated: false)
+        check(panel.isVisible && panel.alphaValue == 0 && panel.frame.midX == screen.midX && panel.frame.minY == screen.minY,
               "changing dimensions while hidden must retain visibility and position")
         controller.toggle()
         try? await Task.sleep(for: .milliseconds(800))
-        check(panel.frame.size == CGSize(width: 1_000, height: 70) && panel.frame.origin == origin,
-              "real window must apply updated pixel dimensions while preserving its left origin")
+        check(panel.frame.size == CGSize(width: 1_000, height: 70) && panel.frame.midX == screen.midX && panel.frame.minY == screen.minY,
+              "real window must apply updated pixel dimensions while preserving its bottom center")
 
         controller.setExpanded(false, animated: false)
 
@@ -224,7 +219,7 @@ final class CapsuleValidationDelegate: NSObject, NSApplicationDelegate, NSWindow
 
         pointerGesture()
         pointerGesture(drag: true)
-        check(controller.isExpanded && panel.frame.origin == origin && panel.ignoresMouseEvents,
+        check(controller.isExpanded && panel.frame.midX == screen.midX && panel.frame.minY == screen.minY && panel.ignoresMouseEvents,
               "the expanded hardware capsule must also pass through pointer clicks and drags")
 
         func findCapsule(in view: NSView) -> DesktopCapsuleView? {
@@ -236,16 +231,15 @@ final class CapsuleValidationDelegate: NSObject, NSApplicationDelegate, NSWindow
         }
         let savedStartup = WorkspacePreferences.startupScene
         let savedPixels = TouchBarPreferences.mirrorPixelSize
-        let savedPosition = TouchBarPreferences.displayPosition
+        UserDefaults.standard.setVolatileDomain(["ToubarReplace.automaticMirrorSize": false], forName: UserDefaults.argumentDomain)
         for scene in [WorkspaceStartupScene.mirror, .workspace] {
             WorkspacePreferences.startupScene = scene
             let appController = TouchBarWindowController()
-            appController.setDisplayPosition(.bottom)
             appController.setMirrorPixelSize(CGSize(width: 1_800, height: 70))
             appController.start()
             if let appWindow = appController.window, let host = appWindow.contentView,
                let appCapsule = findCapsule(in: host), let appRoot = appCapsule.content as? TouchBarRootView {
-                let initialOrigin = appWindow.frame.origin
+                let initialCenter = appWindow.frame.midX
                 let initialScene = appRoot.scene
                 let startedExpanded = appCapsule.isExpanded
                 if !startedExpanded {
@@ -256,7 +250,7 @@ final class CapsuleValidationDelegate: NSObject, NSApplicationDelegate, NSWindow
                 }
                 check(appWindow.isVisible && appWindow.alphaValue == 1 && appCapsule.isExpanded
                       && appWindow.frame.size == CGSize(width: 900, height: 35)
-                      && appCapsule.subviews.count == (appRoot.desktopTheme == .smoke ? 2 : 1),
+                      && appCapsule.subviews.count == 1,
                       "production \(scene): the expanded window must show the complete configured interface")
                 appController.toggleDesktopCapsule()
                 check(appWindow.isVisible && appWindow.alphaValue == 0 && !appCapsule.isExpanded && appWindow.ignoresMouseEvents,
@@ -265,10 +259,10 @@ final class CapsuleValidationDelegate: NSObject, NSApplicationDelegate, NSWindow
                 try? await Task.sleep(for: .milliseconds(850))
                 check(appCapsule.isExpanded && appRoot.scene == initialScene
                       && appWindow.isVisible && appWindow.alphaValue == 1 && appWindow.frame.size == appCapsule.expandedSize
-                      && appWindow.frame.origin == initialOrigin,
+                      && appWindow.frame.midX == initialCenter,
                       "production \(scene): manual activation must expand to configured dimensions while preserving scene and origin")
                 check(appController.mirrorPixelSize == CGSize(width: 1_800, height: 70)
-                      && appController.displayPosition == .bottom,
+                      && appWindow.frame.midX == initialCenter,
                       "production animation must preserve configured pixel dimensions and positioning policy")
                 if !TouchBarHardwareCapability.usesSoftwareWorkspace {
                     check(appWindow.ignoresMouseEvents, "production hardware content must pass through pointer events")
@@ -278,12 +272,12 @@ final class CapsuleValidationDelegate: NSObject, NSApplicationDelegate, NSWindow
                       "production \(scene): manual hiding must preserve the scene")
                 appController.setMirrorPixelSize(CGSize(width: 2_000, height: 140))
                 check(appWindow.isVisible && appWindow.alphaValue == 0 && appWindow.frame.size == CGSize(width: 1_000, height: 70)
-                      && appWindow.frame.origin == initialOrigin,
+                      && appWindow.frame.midX == initialCenter,
                       "production \(scene): changing settings while hidden must preserve the position and hidden state")
                 appController.toggleDesktopCapsule()
                 try? await Task.sleep(for: .milliseconds(850))
                 check(appWindow.isVisible && appWindow.alphaValue == 1 && appCapsule.isExpanded && appRoot.scene == initialScene
-                      && appWindow.frame.size == CGSize(width: 1_000, height: 70) && appWindow.frame.origin == initialOrigin,
+                      && appWindow.frame.size == CGSize(width: 1_000, height: 70) && appWindow.frame.midX == initialCenter,
                       "production \(scene): manual activation must restore the configured interface")
                 if !TouchBarHardwareCapability.usesSoftwareWorkspace {
                     check(appWindow.ignoresMouseEvents, "manual activation must retain hardware mouse pass-through")
@@ -300,7 +294,6 @@ final class CapsuleValidationDelegate: NSObject, NSApplicationDelegate, NSWindow
         }
         WorkspacePreferences.startupScene = savedStartup
         TouchBarPreferences.mirrorPixelSize = savedPixels
-        TouchBarPreferences.displayPosition = savedPosition
 
         let windowChecksPassed = failures.isEmpty
         if NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "com.apple.loginwindow" {

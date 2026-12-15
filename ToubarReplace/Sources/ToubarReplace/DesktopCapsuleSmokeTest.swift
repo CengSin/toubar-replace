@@ -41,6 +41,17 @@ enum DesktopCapsuleSmokeTest {
         check(fullScreenLaunch.expansion(for: fullScreen) == false,
               "launching while already in fullscreen must hide the interface")
 
+        let capture = CGSize(width: 2_008, height: 60)
+        for (renderWidth, expected) in [(2560, capture), (2880, CGSize(width: 2259, height: 68)),
+                                        (3360, CGSize(width: 2636, height: 79))] {
+            let matched = TouchBarWindowMetrics.matchedPixels(
+                capture: capture, pixelsPerBarPixel: CGFloat(renderWidth) / 2560,
+                availableWidth: CGFloat(renderWidth))
+            check(matched == expected, "切换分辨率应按内屏原生宽度换算 Touch Bar 尺寸")
+        }
+        check(TouchBarWindowMetrics.matchedPixels(capture: CGSize(width: 2170, height: 60),
+            pixelsPerBarPixel: 1, availableWidth: 1085) == CGSize(width: 1085, height: 30),
+            "窄屏应等比缩小不同型号的触控栏")
         let pixels = CGSize(width: 2_300, height: 70)
         let retinaSize = DesktopCapsuleLayout.expandedSize(pixelSize: pixels, backingScaleFactor: 2)
         check(retinaSize == CGSize(width: 1_150, height: 35),
@@ -54,12 +65,15 @@ enum DesktopCapsuleSmokeTest {
               == CGSize(width: 900, height: 80),
               "expanded capsule must retain larger configured content heights")
 
-        let origin = CGPoint(x: -1_350, y: -200)
-        let openFrame = DesktopCapsuleLayout.frame(origin: origin, size: retinaSize)
-        let revealingFrame = DesktopCapsuleLayout.frame(origin: origin, size: CGSize(width: 48, height: 35))
-        check(openFrame.minX == revealingFrame.minX && openFrame.minY == revealingFrame.minY
-              && revealingFrame.maxX < openFrame.maxX,
-              "the left anchor must stay fixed while revealing content on secondary displays")
+        for screen in [CGRect(x: 0, y: 0, width: 1440, height: 900),
+                       CGRect(x: -1920, y: -200, width: 1920, height: 1080),
+                       CGRect(x: 0, y: 0, width: 1280, height: 800)] {
+            for size in [retinaSize, CGSize(width: 48, height: 35), CGSize(width: 1129.5, height: 34)] {
+                let frame = DesktopCapsuleLayout.bottomCenteredFrame(in: screen, size: size)
+                check(frame.midX == screen.midX && frame.minY == screen.minY && frame.size == size,
+                      "窗口启动、唤醒和切换分辨率时应保持屏幕底部居中")
+            }
+        }
         let contentFrame = DesktopCapsuleLayout.contentFrame(expandedSize: retinaSize)
         check(contentFrame.origin == .zero && contentFrame.size == retinaSize,
               "content must occupy the full configured width and height")
@@ -94,29 +108,26 @@ enum DesktopCapsuleSmokeTest {
         let content = NSView()
         let capsule = DesktopCapsuleView(content: content)
         capsule.expandedSize = retinaSize
-        for theme in DesktopTheme.allCases {
-            capsule.apply(theme: theme)
-            capsule.frame.size = retinaSize
-            capsule.setExpanded(false)
-            capsule.updateReveal(width: retinaSize.width)
-            capsule.needsLayout = true
-            capsule.layoutSubtreeIfNeeded()
-            check(capsule.subviews.count == (theme == .smoke ? 2 : 1)
-                  && content.superview?.alphaValue == 0 && content.superview?.isHidden == true
-                  && capsule.hitTest(CGPoint(x: 24, y: 24)) == nil,
-                  "each theme must keep collapsed content transparent and pass pointer events through")
-            capsule.frame.size = retinaSize
-            capsule.setExpanded(true)
-            capsule.updateReveal(width: retinaSize.width)
-            capsule.needsLayout = true
-            capsule.layoutSubtreeIfNeeded()
-            check(content.frame.size == retinaSize && content.superview?.alphaValue == 1
-                  && capsule.layer?.cornerRadius == 17.5,
-                  "each theme must reveal the content at the complete configured size")
-            capsule.contentAcceptsMouseEvents = false
-            check(capsule.hitTest(CGPoint(x: 24, y: 24)) == nil,
-                  "the hardware mirror must pass pointer events through its full content area")
-        }
+        capsule.frame.size = retinaSize
+        capsule.setExpanded(false)
+        capsule.updateReveal(width: retinaSize.width)
+        capsule.needsLayout = true
+        capsule.layoutSubtreeIfNeeded()
+            check(capsule.subviews.count == 1
+              && content.superview?.alphaValue == 0 && content.superview?.isHidden == true
+              && capsule.hitTest(CGPoint(x: 24, y: 24)) == nil,
+              "the capsule must keep collapsed content transparent and pass pointer events through")
+        capsule.frame.size = retinaSize
+        capsule.setExpanded(true)
+        capsule.updateReveal(width: retinaSize.width)
+        capsule.needsLayout = true
+        capsule.layoutSubtreeIfNeeded()
+        check(content.frame.size == retinaSize && content.superview?.alphaValue == 1
+                  && capsule.layer?.cornerCurve == .continuous && capsule.layer?.cornerRadius == 14,
+              "the capsule must reveal the content at the complete configured size")
+        capsule.contentAcceptsMouseEvents = false
+        check(capsule.hitTest(CGPoint(x: 24, y: 24)) == nil,
+              "the hardware mirror must pass pointer events through its full content area")
         check(DesktopTouchBarPolicy.presentation(running: true, paused: false, expanded: false,
             animating: false, trackingWakeTouch: false) == .wake, "collapsed capsule must present the full-width wake layer")
         check(DesktopTouchBarPolicy.presentation(running: true, paused: false, expanded: true,

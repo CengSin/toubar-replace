@@ -1,15 +1,15 @@
-import { ChartBar, Monitor, SquaresFour } from "@phosphor-icons/react/dist/ssr";
+import { Percent, Monitor, SquaresFour } from "@phosphor-icons/react/dist/ssr";
 
 const SETTINGS = [
   {
     icon: Monitor,
     title: "显示",
-    description: "选择外观和启动场景，调整浮窗的位置、尺寸或自定义坐标。",
+    description: "浮窗固定在屏幕底部居中。可选择启动场景，自动匹配 Touch Bar 尺寸或手动调整。",
   },
   {
-    icon: ChartBar,
+    icon: Percent,
     title: "用量",
-    description: "勾选要显示的订阅，选择柱状图或百分比，将额度区宽度设为 30% 至 75%。",
+    description: "勾选要在工作台显示的订阅，查看剩余额度百分比和重置时间。",
   },
   {
     icon: SquaresFour,

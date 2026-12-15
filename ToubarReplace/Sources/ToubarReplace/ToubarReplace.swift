@@ -69,7 +69,6 @@ final class ToubarReplaceAppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidBecomeActive(_ notification: Notification) {
 
-
         windowController?.suppressPhysicalSwitcherCloseBox()
     }
 
@@ -136,12 +135,7 @@ final class ToubarReplaceAppDelegate: NSObject, NSApplicationDelegate {
     private func showSettings() {
         if settingsWindowController == nil {
             settingsWindowController = makeSettingsWindowController()
-            windowController?.onCustomTopLeftChanged = {
-                [weak self] topLeft in
-                self?.settingsWindowController?.updateCustomTopLeft(topLeft)
-            }
         }
-
 
         settingsWindowController?.reloadCustomAppsRows()
         settingsWindowController?.reloadQuotaProviderRows(
@@ -151,7 +145,6 @@ final class ToubarReplaceAppDelegate: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
         settingsWindowController?.window?.makeKeyAndOrderFront(nil)
-
 
         windowController?.suppressPhysicalSwitcherCloseBox()
         DispatchQueue.main.async { [weak self] in
@@ -165,33 +158,17 @@ final class ToubarReplaceAppDelegate: NSObject, NSApplicationDelegate {
     private func makeSettingsWindowController()
         -> TouchBarSettingsWindowController
     {
-        let position = windowController?.displayPosition
-            ?? TouchBarPreferences.displayPosition
-        let customTopLeft = windowController?.customTopLeft
-            ?? (TouchBarPreferences.hasCustomTopLeft
-                ? TouchBarPreferences.customTopLeft
-                : .zero)
         let pixelSize = windowController?.mirrorPixelSize
             ?? TouchBarPreferences.mirrorPixelSize
         let startupScene = windowController?.workspaceStartupScene
             ?? WorkspacePreferences.startupScene
         return TouchBarSettingsWindowController(
-            currentPosition: position,
-            currentCustomTopLeft: customTopLeft,
             currentPixelSize: pixelSize,
             currentWorkspaceStartupScene: startupScene,
-            onPositionChanged: { [weak self] position in
-                self?.windowController?.setDisplayPosition(position)
-                if let topLeft = self?.windowController?.customTopLeft {
-                    self?.settingsWindowController?.updateCustomTopLeft(topLeft)
-                }
-            },
-            onCustomTopLeftChanged: { [weak self] topLeft in
-                self?.windowController?.setCustomTopLeft(topLeft)
-            },
             onWorkspaceStartupSceneChanged: { [weak self] scene in
                 self?.windowController?.setWorkspaceStartupScene(scene)
             },
+            onAutomaticSizeChanged: { [weak self] in self?.windowController?.refreshMirrorSize() },
             onPixelSizeChanged: { [weak self] pixelSize in
                 self?.windowController?.setMirrorPixelSize(pixelSize)
             },
@@ -204,19 +181,10 @@ final class ToubarReplaceAppDelegate: NSObject, NSApplicationDelegate {
             onQuotaVisibilityChanged: { [weak self] in
                 self?.windowController?.reloadQuotaVisibilityFromPreferences()
             },
-            onQuotaLayoutChanged: { [weak self] in
-                self?.windowController?.reloadWorkspaceRegionLayout()
-            },
-            onQuotaDisplayStyleChanged: { [weak self] in
-                self?.windowController?.reloadQuotaVisibilityFromPreferences()
-            },
             onWindowClosed: { [weak self] in
                 self?.settingsWindowController = nil
                 NSApp.setActivationPolicy(.accessory)
                 self?.windowController?.ensurePhysicalSwitcherPresented()
-            },
-            onDesktopThemeChanged: { [weak self] in
-                self?.windowController?.reloadDesktopTheme()
             }
         )
     }
@@ -276,8 +244,6 @@ final class ToubarReplaceAppDelegate: NSObject, NSApplicationDelegate {
             fileURLWithPath: "/Applications",
             isDirectory: true
         )
-
-
 
         if let settingsWindow = settingsWindowController?.window,
             settingsWindow.isVisible

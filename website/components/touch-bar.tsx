@@ -1,5 +1,5 @@
 import Image from "next/image";
-import { CaretDown, CaretLeft, GearSix } from "@phosphor-icons/react/dist/ssr";
+import { CaretLeft, GearSix } from "@phosphor-icons/react/dist/ssr";
 
 const QUOTAS = [
   {
@@ -7,7 +7,7 @@ const QUOTAS = [
     icon: "codex",
     short: 82,
     weekly: 94,
-    reset: { time: "9h", ratio: 5 },
+    reset: "9h",
     recommended: true,
   },
   {
@@ -15,21 +15,21 @@ const QUOTAS = [
     icon: "claudeCode",
     short: 63,
     weekly: 71,
-    reset: { time: "4d", ratio: 57 },
+    reset: "4d",
   },
   {
     name: "Cursor",
     icon: "cursor",
     short: 47,
     weekly: 68,
-    reset: { time: "3d", ratio: 43 },
+    reset: "3d",
   },
   {
     name: "Grok Build",
     icon: "grokBuild",
     short: 76,
     weekly: 51,
-    reset: { time: "5d", ratio: 71 },
+    reset: "5d",
   },
 ] as const;
 
@@ -54,43 +54,37 @@ function AgentIcon({ icon }: { icon: string }) {
 function Metric({
   name,
   value,
-  ratio,
   accent,
 }: {
   name: string;
   value: string;
-  ratio: number;
   accent?: "amber" | "cyan";
 }) {
   return (
     <div className="quota-metric" data-accent={accent}>
       <dt>{name}</dt>
-      <dd>
-        <span className="metric-value">{value}</span>
-        <span className="metric-track" aria-hidden="true">
-          <span className="metric-fill" style={{ height: `${ratio}%` }} />
-        </span>
-      </dd>
+      <dd>{value}</dd>
     </div>
   );
 }
 
-export type QuotaDisplay = "bars" | "numbers";
+export function CollapseGlyph() {
+  return (
+    <svg width="20" height="16" viewBox="0 0 20 16" fill="none" stroke="currentColor"
+      strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M4 4l6 6 6-6M3 14h14" />
+    </svg>
+  );
+}
 
-export function TouchBar({
-  display = "bars",
-  compact = false,
-}: {
-  display?: QuotaDisplay;
-  compact?: boolean;
-}) {
+export function TouchBar({ compact = false }: { compact?: boolean }) {
   const quotas = compact ? QUOTAS.slice(0, 2) : QUOTAS;
 
   return (
-    <div className="workspace-bar" data-display={display} data-compact={compact || undefined}>
+    <div className="workspace-bar" data-compact={compact || undefined}>
       <div className="workspace-keys" aria-hidden="true">
         <span><CaretLeft size={16} /></span>
-        <span><CaretDown size={16} /></span>
+        <span><CollapseGlyph /></span>
       </div>
       <div className="workspace-zones">
         <ul className="quota-rail" tabIndex={compact ? undefined : 0} aria-label="订阅额度示例，横向滚动查看">
@@ -104,9 +98,9 @@ export function TouchBar({
                   {recommended && <span className="sr-only">，优先使用</span>}
                 </div>
                 <dl className="quota-metrics">
-                  <Metric name="5h" value={`${quota.short}%`} ratio={quota.short} />
-                  <Metric name="周" value={`${quota.weekly}%`} ratio={quota.weekly} accent={recommended ? "amber" : undefined} />
-                  <Metric name="重置" value={quota.reset.time} ratio={quota.reset.ratio} accent="cyan" />
+                  <Metric name="5h" value={`${quota.short}%`} />
+                  <Metric name="周" value={`${quota.weekly}%`} accent={recommended ? "amber" : undefined} />
+                  <Metric name="重置" value={quota.reset} accent="cyan" />
                 </dl>
               </li>
             );

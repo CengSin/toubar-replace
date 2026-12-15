@@ -1,123 +1,23 @@
 import AppKit
 
-enum TouchBarDisplayPosition: String, CaseIterable {
-    case bottom
-    case top
-    case center
-
-    case lastSaved
-
-    case custom
-
-    var title: String {
-        switch self {
-        case .bottom:
-            return "底部（默认）"
-        case .top:
-            return "顶部"
-        case .center:
-            return "屏幕中央"
-        case .lastSaved:
-            return "上次关闭时的位置"
-        case .custom:
-            return "自定义坐标"
-        }
-    }
-
-    var usesCustomTopLeft: Bool {
-        self == .custom
-    }
-
-    var restoresAutosavedFrame: Bool {
-        self == .lastSaved
-    }
-}
-
 enum TouchBarPreferences {
-    static let glassThemeKey = "ToubarReplace.glassThemeEnabled"
-
-    static var glassThemeEnabled: Bool {
-        get { UserDefaults.standard.bool(forKey: glassThemeKey) }
-        set { UserDefaults.standard.set(newValue, forKey: glassThemeKey) }
+    static var automaticMirrorSize: Bool {
+        get { UserDefaults.standard.object(forKey: "ToubarReplace.automaticMirrorSize") as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: "ToubarReplace.automaticMirrorSize") }
     }
 
-    static let desktopThemeKey = "ToubarReplace.desktopTheme"
-
-    static var desktopTheme: DesktopTheme {
-        get {
-            if let raw = UserDefaults.standard.string(forKey: desktopThemeKey),
-               let theme = DesktopTheme(rawValue: raw) {
-                return theme
-            }
-            return glassThemeEnabled ? .glass : .black
-        }
-        set {
-            UserDefaults.standard.set(newValue.rawValue, forKey: desktopThemeKey)
-            glassThemeEnabled = newValue == .glass
-        }
-    }
-
-    private static let positionKey = "ToubarReplace.displayPosition"
     private static let widthPixelsKey = "ToubarReplace.widthPixels"
     private static let heightPixelsKey = "ToubarReplace.heightPixels"
-    private static let customTopLeftXKey = "ToubarReplace.customTopLeftX"
-    private static let customTopLeftYKey = "ToubarReplace.customTopLeftY"
 
-    static let mirrorWindowAutosaveName = "ToubarReplaceMirrorWindow"
     static let settingsWindowAutosaveName = "ToubarReplaceSettingsWindow"
 
-    private static let legacyDefaultMirrorPixelSize = CGSize(
-        width: 2_008,
-        height: 60
-    )
     static let defaultMirrorPixelSize = CGSize(width: 2_300, height: 70)
-
-    static var displayPosition: TouchBarDisplayPosition {
-        get {
-            guard
-                let rawValue = UserDefaults.standard.string(forKey: positionKey),
-                let position = TouchBarDisplayPosition(rawValue: rawValue)
-            else {
-                return .bottom
-            }
-            return position
-        }
-        set {
-            UserDefaults.standard.set(newValue.rawValue, forKey: positionKey)
-        }
-    }
-
-
-    static var hasCustomTopLeft: Bool {
-        UserDefaults.standard.object(forKey: customTopLeftXKey) != nil
-            && UserDefaults.standard.object(forKey: customTopLeftYKey) != nil
-    }
-
-
-
-    static var customTopLeft: CGPoint {
-        get {
-            CGPoint(
-                x: UserDefaults.standard.double(forKey: customTopLeftXKey),
-                y: UserDefaults.standard.double(forKey: customTopLeftYKey)
-            )
-        }
-        set {
-            UserDefaults.standard.set(newValue.x, forKey: customTopLeftXKey)
-            UserDefaults.standard.set(newValue.y, forKey: customTopLeftYKey)
-        }
-    }
 
     static var mirrorPixelSize: CGSize {
         get {
             let width = UserDefaults.standard.double(forKey: widthPixelsKey)
             let height = UserDefaults.standard.double(forKey: heightPixelsKey)
             guard width > 0, height > 0 else {
-                return defaultMirrorPixelSize
-            }
-            if width == legacyDefaultMirrorPixelSize.width,
-                height == legacyDefaultMirrorPixelSize.height
-            {
                 return defaultMirrorPixelSize
             }
             return CGSize(width: width, height: height)
@@ -140,13 +40,14 @@ private final class SettingsDocumentView: NSView {
 }
 
 private final class SettingsGroupView: NSView {
-    override func draw(_ dirtyRect: NSRect) {
-        let outline = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 12, yRadius: 12)
-        NSColor.controlBackgroundColor.setFill()
-        outline.fill()
-        NSColor.separatorColor.setStroke()
-        outline.lineWidth = 0.5
-        outline.stroke()
+    override var wantsUpdateLayer: Bool { true }
+
+    override func updateLayer() {
+        layer?.cornerCurve = .continuous
+        layer?.cornerRadius = 12
+        layer?.backgroundColor = NSColor.controlBackgroundColor.cgColor
+        layer?.borderColor = NSColor.separatorColor.cgColor
+        layer?.borderWidth = 0.5
     }
 }
 
@@ -250,6 +151,7 @@ private enum SettingsForm {
         }
         let fields = fullWidthStack(items, spacing: 10)
         let box = SettingsGroupView()
+        box.wantsLayer = true
         fields.translatesAutoresizingMaskIntoConstraints = false
         box.addSubview(fields)
         NSLayoutConstraint.activate([
@@ -271,15 +173,8 @@ private enum SettingsForm {
 final class TouchBarSettingsWindowController: NSWindowController,
     NSWindowDelegate
 {
-    private let positionPopup: NSPopUpButton
-    private let originXField: NSTextField
-    private let originYField: NSTextField
     private let startupScenePopup: NSPopUpButton
-    private let themePopup = NSPopUpButton(frame: .zero, pullsDown: false)
-    private let onDesktopThemeChanged: () -> Void
-    private let quotaShareSlider = NSSlider(value: WorkspacePreferences.quotaShare * 100, minValue: 30, maxValue: 75, target: nil, action: nil)
-    private let quotaShareLabel = NSTextField(labelWithString: "")
-    private let quotaDisplayStylePopup: NSPopUpButton
+    private let autoSizeButton = NSButton(checkboxWithTitle: "自动匹配 Touch Bar", target: nil, action: nil)
     private let widthField: NSTextField
     private let heightField: NSTextField
     private let customAppsStack: NSStackView
@@ -288,72 +183,37 @@ final class TouchBarSettingsWindowController: NSWindowController,
     private var renderedProviders: [QuotaProviderChoice]?
     private var renderedApps: [CustomWorkspaceApp]?
     private var providerButtons: [NSButton] = []
-    private let onPositionChanged: (TouchBarDisplayPosition) -> Void
-    private let onCustomTopLeftChanged: (CGPoint) -> Void
     private let onWorkspaceStartupSceneChanged: (WorkspaceStartupScene) -> Void
+    private let onAutomaticSizeChanged: () -> Void
     private let onPixelSizeChanged: (CGSize) -> Void
     private let onPickApplication: (@escaping (URL?) -> Void) -> Void
     private let onCustomAppsChanged: () -> Void
     private let onQuotaVisibilityChanged: () -> Void
-    private let onQuotaLayoutChanged: () -> Void
-    private let onQuotaDisplayStyleChanged: () -> Void
     private let onWindowClosed: () -> Void
 
     init(
-        currentPosition: TouchBarDisplayPosition,
-        currentCustomTopLeft: CGPoint,
         currentPixelSize: CGSize,
         currentWorkspaceStartupScene: WorkspaceStartupScene,
-        onPositionChanged: @escaping (TouchBarDisplayPosition) -> Void,
-        onCustomTopLeftChanged: @escaping (CGPoint) -> Void,
         onWorkspaceStartupSceneChanged: @escaping (WorkspaceStartupScene) -> Void,
+        onAutomaticSizeChanged: @escaping () -> Void,
         onPixelSizeChanged: @escaping (CGSize) -> Void,
         onPickApplication: @escaping (@escaping (URL?) -> Void) -> Void,
         onCustomAppsChanged: @escaping () -> Void,
         onQuotaVisibilityChanged: @escaping () -> Void,
-        onQuotaLayoutChanged: @escaping () -> Void,
-        onQuotaDisplayStyleChanged: @escaping () -> Void,
-        onWindowClosed: @escaping () -> Void,
-        onDesktopThemeChanged: @escaping () -> Void = {}
+        onWindowClosed: @escaping () -> Void
     ) {
-        self.positionPopup = NSPopUpButton(frame: .zero, pullsDown: false)
-        self.originXField = NSTextField()
-        self.originYField = NSTextField()
         self.startupScenePopup = NSPopUpButton(frame: .zero, pullsDown: false)
-        self.quotaDisplayStylePopup = NSPopUpButton(frame: .zero, pullsDown: false)
         self.widthField = NSTextField()
         self.heightField = NSTextField()
         self.customAppsStack = NSStackView()
         self.quotaProvidersStack = NSStackView()
-        self.onPositionChanged = onPositionChanged
-        self.onCustomTopLeftChanged = onCustomTopLeftChanged
         self.onWorkspaceStartupSceneChanged = onWorkspaceStartupSceneChanged
+        self.onAutomaticSizeChanged = onAutomaticSizeChanged
         self.onPixelSizeChanged = onPixelSizeChanged
         self.onPickApplication = onPickApplication
         self.onCustomAppsChanged = onCustomAppsChanged
         self.onQuotaVisibilityChanged = onQuotaVisibilityChanged
-        self.onQuotaLayoutChanged = onQuotaLayoutChanged
-        self.onQuotaDisplayStyleChanged = onQuotaDisplayStyleChanged
         self.onWindowClosed = onWindowClosed
-        self.onDesktopThemeChanged = onDesktopThemeChanged
-
-        positionPopup.addItems(withTitles: TouchBarDisplayPosition.allCases.map(\.title))
-        positionPopup.selectItem(
-            at: TouchBarDisplayPosition.allCases.firstIndex(of: currentPosition) ?? 0
-        )
-
-        let originFormatter = NumberFormatter()
-        originFormatter.allowsFloats = true
-        originFormatter.minimumFractionDigits = 0
-        originFormatter.maximumFractionDigits = 1
-        originFormatter.minimum = -20_000
-        originFormatter.maximum = 20_000
-        originXField.formatter = originFormatter
-        originYField.formatter = originFormatter
-        originXField.alignment = .right
-        originYField.alignment = .right
-        originXField.doubleValue = currentCustomTopLeft.x
-        originYField.doubleValue = currentCustomTopLeft.y
 
         startupScenePopup.addItems(
             withTitles: WorkspaceStartupScene.allCases.map(\.title)
@@ -374,46 +234,28 @@ final class TouchBarSettingsWindowController: NSWindowController,
         heightField.alignment = .right
         widthField.integerValue = Int(currentPixelSize.width.rounded())
         heightField.integerValue = Int(currentPixelSize.height.rounded())
+        autoSizeButton.isEnabled = !TouchBarHardwareCapability.usesSoftwareWorkspace
+        autoSizeButton.state = autoSizeButton.isEnabled && TouchBarPreferences.automaticMirrorSize ? .on : .off
+        autoSizeButton.action = #selector(automaticSizeChanged)
+        autoSizeButton.toolTip = autoSizeButton.isEnabled
+            ? "根据 Touch Bar 画面和屏幕缩放自动调整，关闭后恢复手动尺寸"
+            : "自动匹配需要可用的物理 Touch Bar"
+        widthField.isEnabled = autoSizeButton.state == .off
+        heightField.isEnabled = widthField.isEnabled
         widthField.toolTip = "Touch Bar 界面的宽度（像素）"
         heightField.toolTip = "Touch Bar 界面的高度（像素）"
 
-        themePopup.autoenablesItems = false
-        for theme in DesktopTheme.allCases {
-            themePopup.addItem(withTitle: theme.title)
-            themePopup.lastItem?.representedObject = theme.rawValue
-            themePopup.lastItem?.isEnabled = theme != .glass || DesktopThemePolicy.supportsGlass
-        }
-        themePopup.selectItem(at: DesktopTheme.allCases.firstIndex(of: TouchBarPreferences.desktopTheme) ?? 0)
-        themePopup.identifier = NSUserInterfaceItemIdentifier("ToubarReplace.Settings.Theme")
-        themePopup.setAccessibilityIdentifier("ToubarReplace.Settings.Theme")
-        quotaDisplayStylePopup.addItems(
-            withTitles: QuotaMetricDisplayStyle.allCases.map(\.title)
-        )
-        let currentQuotaStyle = WorkspacePreferences.quotaMetricDisplayStyle
-        quotaDisplayStylePopup.selectItem(
-            at: QuotaMetricDisplayStyle.allCases.firstIndex(
-                of: currentQuotaStyle
-            ) ?? 0
-        )
         for stack in [customAppsStack, quotaProvidersStack] {
             stack.orientation = .vertical
             stack.alignment = .leading
             stack.spacing = 10
         }
-        for field in [widthField, heightField, originXField, originYField] {
+        for field in [widthField, heightField] {
             field.font = .monospacedDigitSystemFont(ofSize: 13, weight: .regular)
             field.widthAnchor.constraint(equalToConstant: 64).isActive = true
         }
         widthField.setAccessibilityLabel("窗口宽度（像素）")
         heightField.setAccessibilityLabel("窗口高度（像素）")
-        originXField.setAccessibilityLabel("起始横坐标")
-        originYField.setAccessibilityLabel("起始纵坐标")
-        quotaShareSlider.action = #selector(quotaShareChanged(_:))
-        quotaShareSlider.isContinuous = true
-        quotaShareSlider.setAccessibilityLabel("额度区域占比")
-        quotaShareSlider.widthAnchor.constraint(equalToConstant: 128).isActive = true
-        quotaShareLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
-        quotaShareLabel.textColor = .secondaryLabelColor
 
         let initialContentRect = NSRect(x: 0, y: 0, width: 560, height: 510)
         let window = NSWindow(
@@ -443,7 +285,7 @@ final class TouchBarSettingsWindowController: NSWindowController,
             tabs.addTabViewItem(item)
         }
         addPage("Display", "显示", symbol: "display") { [weak self] in self?.displaySections() ?? [] }
-        addPage("Quota", "用量", symbol: "chart.bar.xaxis", sections: { [weak self] in self?.quotaSections() ?? [] },
+        addPage("Quota", "用量", symbol: "percent", sections: { [weak self] in self?.quotaSections() ?? [] },
                 refresh: { [weak self] in self?.refreshQuotaProviderRows() })
         addPage("Apps", "应用", symbol: "square.grid.2x2", sections: { [weak self] in
             guard let self else { return [] }
@@ -456,50 +298,24 @@ final class TouchBarSettingsWindowController: NSWindowController,
         window.setFrameAutosaveName(TouchBarPreferences.settingsWindowAutosaveName)
         if !restoredFrame { window.center() }
 
-        themePopup.target = self
-        themePopup.action = #selector(themeChanged(_:))
-        positionPopup.target = self
-        quotaShareSlider.target = self
-        updateQuotaShareLabel()
-        positionPopup.action = #selector(positionChanged(_:))
-        originXField.target = self
-        originXField.action = #selector(customTopLeftChanged(_:))
-        originYField.target = self
-        originYField.action = #selector(customTopLeftChanged(_:))
         startupScenePopup.target = self
         startupScenePopup.action = #selector(startupSceneChanged(_:))
-        quotaDisplayStylePopup.target = self
-        quotaDisplayStylePopup.action = #selector(quotaDisplayStyleChanged(_:))
+        autoSizeButton.target = self
         widthField.target = self
         widthField.action = #selector(pixelSizeChanged(_:))
         heightField.target = self
         heightField.action = #selector(pixelSizeChanged(_:))
-        updateCustomOriginFieldsEnabled(for: currentPosition)
         quotaProviderChoices = WorkspacePreferences.seenQuotaProviders
     }
 
     private func displaySections() -> [NSView] {
-        let units = NSTextField(labelWithString: "pt（窗口左上角）")
-        units.textColor = .secondaryLabelColor
-        let origin = SettingsForm.controls([
-            NSTextField(labelWithString: "X"), originXField,
-            NSTextField(labelWithString: "Y"), originYField, units,
-        ])
         let size = SettingsForm.controls([
             widthField, NSTextField(labelWithString: "×"), heightField, NSTextField(labelWithString: "px"),
         ])
-        var rows: [NSView] = [
-            SettingsForm.row("外观", control: themePopup),
-            SettingsForm.row("展示位置", control: positionPopup),
-            SettingsForm.row("起始坐标", control: origin),
+        let rows: [NSView] = [
+            SettingsForm.row("窗口尺寸", control: autoSizeButton),
             SettingsForm.row("窗口像素", control: size),
         ]
-        if !DesktopThemePolicy.supportsGlass {
-            let hint = NSTextField(wrappingLabelWithString: "液态玻璃需要 macOS 26 或更高版本")
-            hint.font = .systemFont(ofSize: 11)
-            hint.textColor = .secondaryLabelColor
-            rows.append(hint)
-        }
         return [
             SettingsForm.section("镜像窗口", symbol: "macwindow", rows: rows),
             SettingsForm.section("启动与入口", symbol: "power", rows: [
@@ -511,22 +327,7 @@ final class TouchBarSettingsWindowController: NSWindowController,
     }
 
     private func quotaSections() -> [NSView] {
-        let share = SettingsForm.controls([quotaShareSlider, quotaShareLabel])
-        return [
-            SettingsForm.section("工作区布局", symbol: "rectangle.split.2x1", rows: [
-                SettingsForm.row("额度样式", control: quotaDisplayStylePopup),
-                SettingsForm.row("区域比例", control: share),
-            ]),
-            SettingsForm.section("用量订阅", symbol: "chart.bar", rows: [quotaProvidersStack]),
-        ]
-    }
-
-    @objc private func themeChanged(_ sender: NSPopUpButton) {
-        guard let raw = sender.selectedItem?.representedObject as? String,
-              let theme = DesktopTheme(rawValue: raw),
-              theme != .glass || DesktopThemePolicy.supportsGlass else { return }
-        TouchBarPreferences.desktopTheme = theme
-        onDesktopThemeChanged()
+        [SettingsForm.section("用量订阅", symbol: "list.bullet", rows: [quotaProvidersStack])]
     }
 
     @available(*, unavailable)
@@ -665,32 +466,6 @@ final class TouchBarSettingsWindowController: NSWindowController,
         onQuotaVisibilityChanged()
     }
 
-    func updateCustomTopLeft(_ topLeft: CGPoint) {
-        originXField.doubleValue = topLeft.x
-        originYField.doubleValue = topLeft.y
-    }
-
-    @objc
-    private func positionChanged(_ sender: NSPopUpButton) {
-        let itemIndex = sender.indexOfSelectedItem
-        guard TouchBarDisplayPosition.allCases.indices.contains(itemIndex) else {
-            return
-        }
-        let position = TouchBarDisplayPosition.allCases[itemIndex]
-        updateCustomOriginFieldsEnabled(for: position)
-        onPositionChanged(position)
-    }
-
-    @objc
-    private func customTopLeftChanged(_ sender: NSTextField) {
-        let topLeft = CGPoint(
-            x: originXField.doubleValue,
-            y: originYField.doubleValue
-        )
-        updateCustomTopLeft(topLeft)
-        onCustomTopLeftChanged(topLeft)
-    }
-
     @objc
     private func startupSceneChanged(_ sender: NSPopUpButton) {
         let itemIndex = sender.indexOfSelectedItem
@@ -700,30 +475,17 @@ final class TouchBarSettingsWindowController: NSWindowController,
         onWorkspaceStartupSceneChanged(WorkspaceStartupScene.allCases[itemIndex])
     }
 
-    private func updateQuotaShareLabel() {
-        let percent = Int((WorkspacePreferences.quotaShare * 100).rounded())
-        quotaShareLabel.stringValue = "额度 \(percent)% · App \(100 - percent)%"
-    }
-
-    @objc private func quotaShareChanged(_ sender: NSSlider) {
-        let share = sender.doubleValue.rounded() / 100
-        guard share != WorkspacePreferences.quotaShare else { return }
-        WorkspacePreferences.quotaShare = share
-        updateQuotaShareLabel()
-        onQuotaLayoutChanged()
-    }
-
     @objc
-    private func quotaDisplayStyleChanged(_ sender: NSPopUpButton) {
-        let styles = QuotaMetricDisplayStyle.allCases
-        guard styles.indices.contains(sender.indexOfSelectedItem) else { return }
-        WorkspacePreferences.quotaMetricDisplayStyle =
-            styles[sender.indexOfSelectedItem]
-        onQuotaDisplayStyleChanged()
+    private func automaticSizeChanged() {
+        TouchBarPreferences.automaticMirrorSize = autoSizeButton.state == .on
+        widthField.isEnabled = autoSizeButton.state == .off
+        heightField.isEnabled = widthField.isEnabled
+        onAutomaticSizeChanged()
     }
 
     @objc
     private func pixelSizeChanged(_ sender: NSTextField) {
+        guard sender.isEnabled else { return }
         let pixelSize = CGSize(
             width: max(widthField.doubleValue.rounded(), 1),
             height: max(heightField.doubleValue.rounded(), 1)
@@ -735,12 +497,6 @@ final class TouchBarSettingsWindowController: NSWindowController,
     func updatePixelSize(_ pixelSize: CGSize) {
         widthField.integerValue = Int(pixelSize.width.rounded())
         heightField.integerValue = Int(pixelSize.height.rounded())
-    }
-
-    private func updateCustomOriginFieldsEnabled(for position: TouchBarDisplayPosition) {
-        let enabled = position.usesCustomTopLeft
-        originXField.isEnabled = enabled
-        originYField.isEnabled = enabled
     }
 
     private func rebuildCustomAppsRows() {

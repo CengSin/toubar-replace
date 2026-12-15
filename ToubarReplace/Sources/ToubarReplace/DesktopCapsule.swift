@@ -15,8 +15,8 @@ enum DesktopCapsuleLayout {
         CGRect(origin: .zero, size: expandedSize)
     }
 
-    static func frame(origin: CGPoint, size: CGSize) -> CGRect {
-        CGRect(origin: origin, size: size)
+    static func bottomCenteredFrame(in screen: CGRect, size: CGSize) -> CGRect {
+        CGRect(x: screen.midX - size.width / 2, y: screen.minY, width: size.width, height: size.height)
     }
 
     static func contentAlpha(width: CGFloat, expandedWidth: CGFloat) -> CGFloat {
@@ -75,6 +75,7 @@ final class DesktopCapsuleButton: NSView {
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
+        imageView.contentTintColor = .white
         imageView.imageScaling = .scaleProportionallyDown
         addSubview(imageView)
         setAccessibilityElement(true)
@@ -88,20 +89,17 @@ final class DesktopCapsuleButton: NSView {
         acceptsPointerInput && super.hitTest(point) != nil ? self : nil
     }
 
-    func apply(theme: DesktopTheme) {
-        imageView.contentTintColor = theme == .glass ? .labelColor : .white
-    }
-
-    func setSymbol(_ symbol: String, label: String, tooltip: String) {
-        imageView.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
-        toolTip = tooltip
+    func setImage(_ image: NSImage, label: String) {
+        imageView.image = image
+        toolTip = label
         setAccessibilityLabel(label)
     }
 
     override func layout() {
         super.layout()
-        let size = min(bounds.width, bounds.height) * 0.4
+        let size = min(bounds.width, bounds.height * 2 / 3, 20)
         imageView.frame = NSRect(x: bounds.midX - size / 2, y: bounds.midY - size / 2, width: size, height: size)
+        layer?.cornerCurve = .continuous
         layer?.cornerRadius = min(bounds.width, bounds.height) / 2
     }
 
@@ -120,7 +118,6 @@ final class DesktopCapsuleButton: NSView {
 final class DesktopCapsuleView: NSView {
     let content: NSView
     private let contentContainer = NSView()
-    private var smokeMaterial: DesktopSmokeMaterialView?
     private(set) var isExpanded = false
     var expandedSize = DesktopCapsuleLayout.minimumSize
     var contentAcceptsMouseEvents = true
@@ -135,27 +132,12 @@ final class DesktopCapsuleView: NSView {
         addSubview(contentContainer)
         setAccessibilityIdentifier("ToubarReplace.DesktopCapsule")
         setExpanded(false)
-        apply(theme: .black)
+        layer?.backgroundColor = NSColor.black.cgColor
+        layer?.cornerCurve = .continuous
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-
-    func apply(theme: DesktopTheme) {
-        layer?.backgroundColor = (theme.usesClearBackground ? NSColor.clear : .black).cgColor
-        if theme == .smoke {
-            if smokeMaterial == nil {
-                let smokeMaterial = DesktopSmokeMaterialView(frame: bounds)
-                self.smokeMaterial = smokeMaterial
-                addSubview(smokeMaterial, positioned: .below, relativeTo: contentContainer)
-            }
-        } else if let smokeMaterial {
-            smokeMaterial.removeFromSuperview()
-            self.smokeMaterial = nil
-        }
-        layer?.borderWidth = theme == .smoke ? 0.5 : 0
-        layer?.borderColor = NSColor.white.withAlphaComponent(0.16).cgColor
-    }
 
     func setExpanded(_ expanded: Bool) {
         isExpanded = expanded
@@ -169,9 +151,9 @@ final class DesktopCapsuleView: NSView {
 
     override func layout() {
         super.layout()
-        layer?.cornerRadius = min(bounds.width, bounds.height) / 2
-        smokeMaterial?.frame = bounds
+        layer?.cornerRadius = min(bounds.width, bounds.height) * 0.4
         var contentFrame = DesktopCapsuleLayout.contentFrame(expandedSize: expandedSize)
+        contentFrame.origin.x = bounds.midX - contentFrame.width / 2
         contentFrame.origin.y = bounds.midY - contentFrame.height / 2
         contentContainer.frame = contentFrame
         content.frame = contentContainer.bounds
@@ -187,6 +169,7 @@ final class DesktopCapsuleView: NSView {
 @MainActor
 final class DesktopCapsuleController {
     private weak var window: NSWindow?
+    private var screenFrame: CGRect?
     let view: DesktopCapsuleView
     private var width = DesktopCapsuleSpring(value: 1)
     private var height = DesktopCapsuleSpring(value: 1)
@@ -201,29 +184,62 @@ final class DesktopCapsuleController {
     init(window: NSWindow, view: DesktopCapsuleView) {
         self.window = window
         self.view = view
-        applyFrame()
     }
 
-    func start() {
+    private var firstFrameTimeout: Task<Void, Never>?
+    private var awaitsFirstFrame = false
+
+    func start(waitForFirstFrame: Bool = false) {
+        awaitsFirstFrame = waitForFirstFrame
         setExpanded(true, animated: false)
     }
 
+    private func updateSizingTimeout() {
+        firstFrameTimeout?.cancel()
+        firstFrameTimeout = nil
+        guard awaitsFirstFrame, isExpanded else { return }
+        firstFrameTimeout = Task { @MainActor [weak self] in
+            do { try await Task.sleep(for: .seconds(2)) }
+            catch { return }
+            self?.finishInitialSizing()
+        }
+    }
+
+    func finishInitialSizing() {
+        guard awaitsFirstFrame else { return }
+        awaitsFirstFrame = false
+        firstFrameTimeout?.cancel()
+        firstFrameTimeout = nil
+        if isExpanded { window?.alphaValue = 1 }
+    }
+
     func stop() {
+        firstFrameTimeout?.cancel()
+        firstFrameTimeout = nil
         displayLink?.invalidate()
         displayLink = nil
     }
 
-    func configure(pixelSize: CGSize, backingScaleFactor: CGFloat) {
+    func configure(pixelSize: CGSize, backingScaleFactor: CGFloat, screenFrame: CGRect?, animated: Bool) {
+        self.screenFrame = screenFrame
         let size = DesktopCapsuleLayout.expandedSize(pixelSize: pixelSize, backingScaleFactor: backingScaleFactor)
         guard view.expandedSize != size else {
             if displayLink != nil && window?.screen == nil {
                 setExpanded(isExpanded, animated: false)
+            } else {
+                applyFrame()
             }
             return
         }
         view.expandedSize = size
         view.needsLayout = true
-        setExpanded(isExpanded)
+        if !animated && !isAnimating {
+            width = DesktopCapsuleSpring(value: size.width)
+            height = DesktopCapsuleSpring(value: size.height)
+            applyFrame()
+        } else {
+            setExpanded(isExpanded, animated: animated)
+        }
     }
 
     func show() {
@@ -238,6 +254,7 @@ final class DesktopCapsuleController {
         let changed = isExpanded != expanded
         let wasAnimating = isAnimating
         isExpanded = expanded
+        if changed && awaitsFirstFrame { updateSizingTimeout() }
         view.setExpanded(expanded)
         let target = view.expandedSize
         if !expanded {
@@ -268,9 +285,9 @@ final class DesktopCapsuleController {
             displayLink = nil
         }
         applyFrame()
+        if changed { window?.alphaValue = awaitsFirstFrame ? 0 : 1 }
         if let window, !window.isVisible { window.orderFrontRegardless() }
         if changed {
-            window?.alphaValue = 1
             onExpansionChanged?(true)
         }
         guard displayLink == nil else { return }
@@ -303,8 +320,9 @@ final class DesktopCapsuleController {
     private func applyFrame() {
         guard let window else { return }
         let size = CGSize(width: max(width.value, 1), height: max(height.value, 1))
-        if window.frame.size != size {
-            window.setFrame(DesktopCapsuleLayout.frame(origin: window.frame.origin, size: size), display: false)
+        if let screenFrame {
+            let frame = DesktopCapsuleLayout.bottomCenteredFrame(in: screenFrame, size: size)
+            if window.frame != frame { window.setFrame(frame, display: false) }
         }
         view.updateReveal(width: size.width)
     }

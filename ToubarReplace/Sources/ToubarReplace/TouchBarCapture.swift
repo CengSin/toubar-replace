@@ -2,28 +2,8 @@ import CoreGraphics
 import CoreImage
 import Foundation
 import IOSurface
-import MirrorFrameProcessing
 import OSLog
 import TouchBarPrivateAPI
-
-enum MirrorSmokeFrameKeyer {
-    static func keyed(_ image: CGImage) -> CGImage? {
-        let width = image.width
-        let height = image.height
-        guard width > 0, height > 0, width <= 16_384, height <= 4_096,
-              let space = CGColorSpace(name: CGColorSpace.sRGB),
-              let context = CGContext(
-                data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
-                space: space,
-                bitmapInfo: CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue
-              ) else { return nil }
-        context.setBlendMode(.copy)
-        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
-        guard let pixels = context.data else { return nil }
-        TBRMirrorFrameApplyLuminanceAlpha(pixels.assumingMemoryBound(to: UInt8.self), width, height, context.bytesPerRow)
-        return context.makeImage()
-    }
-}
 
 enum ToubarReplaceAppInfo {
     static var version: String {
@@ -97,6 +77,7 @@ enum TouchBarPresentationPreferences {
 
     static func setCurrentMode(_ mode: String?) {
         guard currentMode != mode else { return }
+        if TBRSetPresentationMode(mode ?? "appWithControlStrip"), let mode, currentMode == mode { return }
         if let mode {
             CFPreferencesSetAppValue(
                 presentationModeKey as CFString,
@@ -181,10 +162,6 @@ enum TouchBarSystemState {
     }
 }
 
-
-
-
-
 final class TouchBarCapture: @unchecked Sendable {
     typealias FrameHandler = @Sendable (CGImage) -> Void
     typealias NoticeHandler = @Sendable (TouchBarCaptureNotice) -> Void
@@ -224,6 +201,8 @@ final class TouchBarCapture: @unchecked Sendable {
     private let workerQueue: DispatchQueue
     private let dependencies: TouchBarCaptureDependencies
     private var imageContext: CIContext?
+    private var rightEdgeBlank: Bool?
+    private let onRightEdgeChanged: @Sendable (Bool) -> Void
     private let onFrame: FrameHandler
     private let onNotice: NoticeHandler
     private let onError: ErrorHandler
@@ -241,12 +220,12 @@ final class TouchBarCapture: @unchecked Sendable {
     private var lastBlankDiagnosisAt: UInt64?
     private var hasReceivedStreamActivity = false
     private var hasLoggedFirstFrame = false
-    private var keysLuminance = false
 
     init(
         onFrame: @escaping FrameHandler,
         onNotice: @escaping NoticeHandler,
         onError: @escaping ErrorHandler,
+        onRightEdgeChanged: @escaping @Sendable (Bool) -> Void = { _ in },
         dependencies: TouchBarCaptureDependencies = .live,
         workerQueue: DispatchQueue = DispatchQueue(
             label: "com.toubarreplace.display-stream",
@@ -254,6 +233,7 @@ final class TouchBarCapture: @unchecked Sendable {
             autoreleaseFrequency: .workItem
         )
     ) {
+        self.onRightEdgeChanged = onRightEdgeChanged
         self.onFrame = onFrame
         self.onNotice = onNotice
         self.onError = onError
@@ -308,10 +288,6 @@ final class TouchBarCapture: @unchecked Sendable {
             self.cancelRetry()
             self.stopStream(shuttingDown: true)
         }
-    }
-
-    func setLuminanceKeyed(_ enabled: Bool) {
-        workerQueue.async { [weak self] in self?.keysLuminance = enabled }
     }
 
     func restart() {
@@ -510,9 +486,12 @@ final class TouchBarCapture: @unchecked Sendable {
         let bytesPerElement = IOSurfaceGetBytesPerElement(surface)
         guard bytesPerRow > 0, bytesPerElement > 0, width <= bytesPerRow / bytesPerElement,
               height <= IOSurfaceGetAllocSize(surface) / bytesPerRow else { return .needsCoreImage }
-        if Self.isNearlyBlack(baseAddress, width: width, height: height,
-                              bytesPerRow: bytesPerRow, bytesPerElement: bytesPerElement) {
-            return .blank
+        guard let blank = Self.rightEdgeIsBlank(baseAddress, width: width, height: height,
+                                                bytesPerRow: bytesPerRow, bytesPerElement: bytesPerElement)
+        else { return .blank }
+        if IOSurfaceGetPixelFormat(surface) == Self.bgraPixelFormat, rightEdgeBlank != blank {
+            rightEdgeBlank = blank
+            onRightEdgeChanged(blank)
         }
         guard IOSurfaceGetPixelFormat(surface) == Self.bgraPixelFormat, bytesPerElement == 4,
               let image = makeImageByCopying(baseAddress, width: width, height: height,
@@ -528,12 +507,7 @@ final class TouchBarCapture: @unchecked Sendable {
         let rowBytes = width * 4
         let size = rowBytes * height
         guard bytesPerRow >= rowBytes, let buffer = malloc(size) else { return nil }
-        let keyed = keysLuminance
-        if keyed {
-            TBRMirrorFrameCopyLuminanceKeyed(baseAddress.assumingMemoryBound(to: UInt8.self),
-                                             buffer.assumingMemoryBound(to: UInt8.self),
-                                             width, height, bytesPerRow)
-        } else if bytesPerRow == rowBytes {
+        if bytesPerRow == rowBytes {
             memcpy(buffer, baseAddress, size)
         } else {
             for row in 0..<height {
@@ -547,7 +521,7 @@ final class TouchBarCapture: @unchecked Sendable {
             free(buffer)
             return nil
         }
-        let alpha: CGImageAlphaInfo = keyed ? .premultipliedFirst : .noneSkipFirst
+        let alpha: CGImageAlphaInfo = .noneSkipFirst
         return CGImage(
             width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32,
             bytesPerRow: rowBytes, space: sRGB,
@@ -567,9 +541,21 @@ final class TouchBarCapture: @unchecked Sendable {
             context = CIContext(options: [.cacheIntermediates: false])
             imageContext = context
         }
-        guard let converted = context.createCGImage(image, from: image.extent) else { return nil }
-        guard keysLuminance else { return converted }
-        return MirrorSmokeFrameKeyer.keyed(converted) ?? converted
+        return context.createCGImage(image, from: image.extent)
+    }
+
+    static func rightEdgeIsBlank(
+        _ baseAddress: UnsafeMutableRawPointer, width: Int, height: Int,
+        bytesPerRow: Int, bytesPerElement: Int
+    ) -> Bool? {
+        let rightStart = width * 3 / 4
+        let blank = Self.isNearlyBlack(baseAddress.advanced(by: rightStart * bytesPerElement),
+            width: width - rightStart, height: height, bytesPerRow: bytesPerRow, bytesPerElement: bytesPerElement)
+        if blank && Self.isNearlyBlack(baseAddress, width: rightStart, height: height,
+                                       bytesPerRow: bytesPerRow, bytesPerElement: bytesPerElement) {
+            return nil
+        }
+        return blank
     }
 
     private static func isNearlyBlack(
@@ -609,7 +595,6 @@ final class TouchBarCapture: @unchecked Sendable {
         }
         resetFrameDeliveryState()
 
-
     }
 
     private func requestStreamStop(token: StreamToken) {
@@ -644,6 +629,7 @@ final class TouchBarCapture: @unchecked Sendable {
     }
 
     private func resetFrameDeliveryState() {
+        rightEdgeBlank = nil
         consecutiveBlackFrames = 0
         firstBlankFrameAt = nil
         lastBlankDiagnosisAt = nil

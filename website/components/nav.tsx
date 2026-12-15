@@ -3,7 +3,6 @@
 import Image from "next/image";
 import { List, X } from "@phosphor-icons/react";
 import { useRef, useState } from "react";
-import { ThemeToggle } from "@/components/theme-toggle";
 import { SITE } from "@/lib/site";
 
 const LINKS = [
@@ -37,7 +36,6 @@ export function Nav() {
           ))}
         </nav>
         <div className="header-actions">
-          <ThemeToggle />
           <a href="#download" className="button button-outline header-download" onClick={() => setOpen(false)}>
             下载应用
           </a>

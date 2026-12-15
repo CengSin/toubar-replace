@@ -22,10 +22,9 @@ private final class DesktopIdleProbe: NSObject, NSApplicationDelegate {
     private func measure() async {
         let controller = TouchBarWindowController()
         let panel = controller.window!
-        let host = panel.contentView as! DesktopGlassHostView
-        let capsule = host.hostedContent as! DesktopCapsuleView
+        let capsule = panel.contentView as! DesktopCapsuleView
         let animation = DesktopCapsuleController(window: panel, view: capsule)
-        animation.configure(pixelSize: CGSize(width: 1_800, height: 70), backingScaleFactor: 2)
+        animation.configure(pixelSize: CGSize(width: 1_800, height: 70), backingScaleFactor: 2, screenFrame: NSScreen.main?.frame, animated: false)
         animation.start()
         var reads = 0
         var flags: CGEventFlags = []

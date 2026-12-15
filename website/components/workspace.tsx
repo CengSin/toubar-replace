@@ -1,4 +1,4 @@
-import { AppWindow, ChartBar, Sparkle } from "@phosphor-icons/react/dist/ssr";
+import { AppWindow, Percent, Sparkle } from "@phosphor-icons/react/dist/ssr";
 import { WorkspacePreview } from "@/components/workspace-preview";
 import { SITE } from "@/lib/site";
 
@@ -13,7 +13,7 @@ export function Workspace() {
         <WorkspacePreview />
         <div className="workspace-details">
           <article>
-            <ChartBar className="detail-icon" size={24} aria-hidden />
+            <Percent className="detail-icon" size={24} aria-hidden />
             <h3>额度与余额</h3>
             <p>
               通过本机 <a className="text-link" href={SITE.openUsage}>OpenUsage</a> 读取短时、周额度和重置倒计时。按量付费服务显示余额。

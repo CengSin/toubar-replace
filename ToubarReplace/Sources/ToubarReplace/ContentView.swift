@@ -2,10 +2,36 @@ import AppKit
 import CoreGraphics
 import Foundation
 import OSLog
+import IOKit.graphics
 
 struct TouchBarWindowMetrics {
     static let defaultSize = CGSize(width: 1_150, height: 35)
     static let minimumSize = CGSize(width: 240, height: 18)
+
+    static func matchedPixels(capture: CGSize, pixelsPerBarPixel: CGFloat, availableWidth: CGFloat) -> CGSize {
+        let factor = min(pixelsPerBarPixel, availableWidth / capture.width)
+        return CGSize(width: max(1, (capture.width * factor).rounded()),
+                      height: max(1, (capture.height * factor).rounded()))
+    }
+
+    @MainActor
+    static func displayScale(for screen: NSScreen) -> CGFloat {
+        let fallback = screen.backingScaleFactor / 2
+        let key = NSDeviceDescriptionKey("NSScreenNumber")
+        guard let target = (screen.deviceDescription[key] as? NSNumber)?.uint32Value,
+              let panel = NSScreen.screens.compactMap({ ($0.deviceDescription[key] as? NSNumber)?.uint32Value })
+                .first(where: { CGDisplayIsBuiltin($0) != 0 }),
+              let modes = CGDisplayCopyAllDisplayModes(panel, nil) as? [CGDisplayMode],
+              let native = modes.first(where: { $0.ioFlags & UInt32(kDisplayModeNativeFlag) != 0 }),
+              native.pixelWidth > 0 else { return fallback }
+        let targetPixels = screen.frame.width * screen.backingScaleFactor
+        let scale = targetPixels / CGFloat(native.pixelWidth)
+        if panel == target { return scale }
+        let panelWidth = CGDisplayScreenSize(panel).width
+        let targetWidth = CGDisplayScreenSize(target).width
+        guard panelWidth > 0, targetWidth > 0 else { return fallback }
+        return scale * panelWidth / targetWidth
+    }
 
     static func pointSize(
         forPixelSize pixelSize: CGSize,
@@ -29,7 +55,6 @@ struct TouchBarWindowMetrics {
         )
     }
 
-
     static func rootSize(forMirrorSize mirrorSize: CGSize) -> CGSize {
         CGSize(
             width: max(mirrorSize.width, 1),
@@ -37,7 +62,6 @@ struct TouchBarWindowMetrics {
         )
     }
 }
-
 
 enum MirrorSceneTransition {
 
@@ -99,25 +123,7 @@ final class TouchBarFrameDeliveryCoalescer: @unchecked Sendable {
 final class TouchBarSurfaceView: NSView {
     private let statusLabel: NSTextField
     private let imageView: NSView
-    private(set) var latestOriginalFrame: CGImage?
-    private var displayedFrame: CGImage?
-    private(set) var desktopTheme: DesktopTheme = .black
-    private var frameGeneration: UInt64 = 0
-    private var frameSequence: UInt64 = 0
-    private var deliveredSequence: UInt64 = 0
-    private var renderingEnabled = true
-    private var latestFrameIsComposed = false
-    var onGlassFrameDisplayed: (() -> Void)?
-    var hasVisibleDiagnostic: Bool { !statusLabel.isHidden }
-    private lazy var glassPipeline = MirrorGlassFramePipeline { [weak self] image, token in
-        guard let self, self.desktopTheme == .glass,
-              token.canDeliver(currentGeneration: self.frameGeneration,
-                               deliveredSequence: self.deliveredSequence) else { return }
-        self.deliveredSequence = token.sequence
-        self.replaceFrameContents(image)
-        self.onGlassFrameDisplayed?()
-    }
-
+    private(set) var currentFrameContents: CGImage?
     override init(frame frameRect: NSRect) {
         statusLabel = NSTextField(labelWithString: "正在读取 Touch Bar…")
         imageView = NSView(frame: .zero)
@@ -169,19 +175,11 @@ final class TouchBarSurfaceView: NSView {
     }
 
     private func replaceFrameContents(_ image: CGImage?) {
-        displayedFrame = image
+        currentFrameContents = image
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         imageView.layer?.contents = image
         CATransaction.commit()
-    }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        guard desktopTheme == .glass else { return }
-        frameGeneration &+= 1
-        glassPipeline.discardPending()
-        if let image = latestOriginalFrame { display(image: image, alreadyComposed: latestFrameIsComposed, keepsDiagnostic: true) }
     }
 
     @available(*, unavailable)
@@ -189,86 +187,16 @@ final class TouchBarSurfaceView: NSView {
         fatalError("init(coder:) has not been implemented")
     }
 
-    func display(image: CGImage, alreadyComposed: Bool = false, keepsDiagnostic: Bool = false) {
-        latestOriginalFrame = image
-        latestFrameIsComposed = alreadyComposed
-        frameSequence &+= 1
-        if desktopTheme == .glass && keepsDiagnostic && hasVisibleDiagnostic {
-            imageView.isHidden = true
-            return
-        }
+    func display(image: CGImage) {
         if imageView.isHidden { imageView.isHidden = false }
-        if !keepsDiagnostic && !statusLabel.isHidden { statusLabel.isHidden = true }
-        guard renderingEnabled else { return }
-        if desktopTheme == .glass && !alreadyComposed {
-            glassPipeline.submit(image, token: MirrorGlassFrameToken(
-                generation: frameGeneration, sequence: frameSequence
-            ), appearance: effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? .dark : .light)
-        } else {
-            replaceFrameContents(image)
-            deliveredSequence = frameSequence
-        }
-    }
-
-    func apply(theme: DesktopTheme) {
-        guard desktopTheme != theme else { return }
-        desktopTheme = theme
-        frameGeneration &+= 1
-        glassPipeline.discardPending()
-        layer?.backgroundColor = (theme.usesClearBackground ? NSColor.clear : .black).cgColor
-        statusLabel.textColor = theme == .glass ? .labelColor : .white
-        replaceFrameContents(nil)
-        if theme == .smoke, !latestFrameIsComposed, let image = latestOriginalFrame,
-           let keyed = MirrorSmokeFrameKeyer.keyed(image) {
-            latestOriginalFrame = keyed
-        }
-        if let image = latestOriginalFrame { display(image: image, alreadyComposed: latestFrameIsComposed, keepsDiagnostic: true) }
-    }
-
-    func setRenderingEnabled(_ enabled: Bool, reprocessRetainedFrame: Bool = true) {
-        guard renderingEnabled != enabled else { return }
-        renderingEnabled = enabled
-        frameGeneration &+= 1
-        glassPipeline.discardPending()
-        replaceFrameContents(nil)
-        if enabled && reprocessRetainedFrame, let image = latestOriginalFrame {
-            display(image: image, alreadyComposed: latestFrameIsComposed, keepsDiagnostic: true)
-        }
+        if !statusLabel.isHidden { statusLabel.isHidden = true }
+        replaceFrameContents(image)
     }
 
     func clearFrame() {
-        frameGeneration &+= 1
-        glassPipeline.discardPending()
-        latestOriginalFrame = nil
-        latestFrameIsComposed = false
         replaceFrameContents(nil)
         imageView.isHidden = true
         statusLabel.isHidden = true
-    }
-
-    func restoreFrame(original: CGImage?, rendered: CGImage?) {
-        clearFrame()
-        guard let original else { return }
-        latestOriginalFrame = original
-        if desktopTheme == .glass, let rendered {
-            replaceFrameContents(rendered)
-            imageView.isHidden = false
-        } else {
-            display(image: original)
-        }
-    }
-
-
-    var currentFrameContents: CGImage? {
-        displayedFrame
-    }
-
-    private func hideGlassImageForDiagnostic() {
-        guard desktopTheme == .glass else { return }
-        frameGeneration &+= 1
-        glassPipeline.discardPending()
-        replaceFrameContents(nil)
-        imageView.isHidden = true
     }
 
     func display(notice: TouchBarCaptureNotice) {
@@ -276,7 +204,6 @@ final class TouchBarSurfaceView: NSView {
         statusLabel.stringValue = notice.description
         statusLabel.toolTip = notice.description
         statusLabel.isHidden = false
-        hideGlassImageForDiagnostic()
         addSubview(statusLabel, positioned: .above, relativeTo: imageView)
     }
 
@@ -285,10 +212,8 @@ final class TouchBarSurfaceView: NSView {
         statusLabel.stringValue = error.localizedDescription
         statusLabel.toolTip = statusLabel.stringValue
         statusLabel.isHidden = false
-        hideGlassImageForDiagnostic()
         addSubview(statusLabel, positioned: .above, relativeTo: imageView)
     }
-
 
     func displaySoftwareWorkspaceIdle() {
         clearFrame()
@@ -303,7 +228,6 @@ final class TouchBarSurfaceView: NSView {
 @MainActor
 final class TouchBarWindowController: NSWindowController, NSWindowDelegate {
     private let rootView: TouchBarRootView
-    private let desktopHost: DesktopGlassHostView
     private let capture: TouchBarCapture
     private let capsuleView: DesktopCapsuleView
     private let capsuleController: DesktopCapsuleController
@@ -315,27 +239,24 @@ final class TouchBarWindowController: NSWindowController, NSWindowDelegate {
     private let wakeTouchBarController = DesktopWakeTouchBarController()
     private var isSynchronizingTouchBar = false
 
-    private var hasRestoredFrame = false
+    private var capturedPixels: CGSize?
+    private var screenObserver: NSObjectProtocol?
+    private var updatingGeometry = false
     private var workspaceObservers: [NSObjectProtocol] = []
     private var resumeToWorkspace = false
-
 
     private var isHardwareSessionPaused = false
     private var isRunning = false
     private var workspaceGeneration: UInt64 = 0
     private var quotaRefreshTask: Task<Void, Never>?
-    private var physicalWorkspacePresentationTask: Task<Void, Never>?
     private var hardwareResumeTask: Task<Void, Never>?
     private var unlockObserver: NSObjectProtocol?
     private static let hardwareResumeSettle: Duration = .milliseconds(800)
     private static let powerLogger = Logger(subsystem: "com.toubarreplace.app", category: "Power")
     private var launchingApps: Set<String> = []
 
-
     private var usesHardwareWorkspaceFallback = false
-    private(set) var displayPosition = TouchBarPreferences.displayPosition
     var onPixelSizeChanged: ((CGSize) -> Void)?
-    var onCustomTopLeftChanged: ((CGPoint) -> Void)?
 
     var onOpenSettings: (() -> Void)?
     var onApplicationLaunchFailed: ((String, String) -> Void)?
@@ -356,7 +277,6 @@ final class TouchBarWindowController: NSWindowController, NSWindowDelegate {
             frame: NSRect(origin: .zero, size: initialRootSize)
         )
         capsuleView = DesktopCapsuleView(content: rootView)
-        desktopHost = DesktopGlassHostView(content: capsuleView, usesCapsuleShape: true)
 
         let panel = NSPanel(
             contentRect: NSRect(origin: .zero, size: initialMirrorSize),
@@ -372,7 +292,6 @@ final class TouchBarWindowController: NSWindowController, NSWindowDelegate {
         panel.hasShadow = true
         panel.hidesOnDeactivate = false
 
-
         panel.isMovableByWindowBackground = false
         panel.ignoresMouseEvents = true
         panel.becomesKeyOnlyIfNeeded = true
@@ -380,21 +299,10 @@ final class TouchBarWindowController: NSWindowController, NSWindowDelegate {
         panel.animationBehavior = .none
         panel.titleVisibility = .hidden
         panel.titlebarAppearsTransparent = true
-        panel.contentView = desktopHost
-
-        panel.setFrameAutosaveName(TouchBarPreferences.mirrorWindowAutosaveName)
-        var restoredFrame = false
-        if TouchBarPreferences.displayPosition.restoresAutosavedFrame {
-            restoredFrame = panel.setFrameUsingName(
-                TouchBarPreferences.mirrorWindowAutosaveName
-            )
-        }
-        panel.setContentSize(initialMirrorSize)
+        panel.contentView = capsuleView
 
         capsuleController = DesktopCapsuleController(window: panel, view: capsuleView)
-        let functionKeyMonitor = TouchBarFunctionKeyMonitor { [weak rootView] isPressed in
-            rootView?.setFunctionKeyPressed(isPressed)
-        }
+        let functionKeyMonitor = TouchBarFunctionKeyMonitor()
         self.functionKeyMonitor = functionKeyMonitor
         let frameDelivery = TouchBarFrameDeliveryCoalescer {
             [weak rootView, weak functionKeyMonitor] image in
@@ -414,24 +322,28 @@ final class TouchBarWindowController: NSWindowController, NSWindowDelegate {
                 Task { @MainActor in
                     rootView?.displayCapture(error: error)
                 }
+            },
+            onRightEdgeChanged: { [weak switcherTouchBarController] blank in
+                DispatchQueue.main.async {
+                    switcherTouchBarController?.rightEdgeChanged(blank: blank)
+                }
             }
         )
 
         super.init(window: panel)
-        functionKeyMonitor.onStateChanged = { [weak self] pressed in
+        rootView.onCaptureSizeChanged = { [weak self] size in
+            guard let self else { return }
+            self.capturedPixels = size
+            if TouchBarPreferences.automaticMirrorSize { self.refreshMirrorSize() }
+            self.capsuleController.finishInitialSizing()
+        }
+        functionKeyMonitor.onChange = { [weak self] pressed in
             if !pressed { self?.reconcilePhysicalTouchBar() }
         }
         spaceVisibilityMonitor = DesktopSpaceVisibilityMonitor(window: panel) { [weak self] expanded in
             self?.capsuleController.setExpanded(expanded)
         }
-        hasRestoredFrame = restoredFrame
         panel.delegate = self
-        capsuleController.onExpansionChanged = { [weak self] _ in
-            self?.synchronizePhysicalTouchBar()
-            self?.updateQuotaRefreshActivity()
-        }
-        capsuleController.onAnimationStarted = { [weak self] in self?.synchronizePhysicalTouchBar() }
-        capsuleController.onAnimationCompleted = { [weak self] in self?.synchronizePhysicalTouchBar() }
         wakeTouchBarController.onWake = { [weak self] in
             guard let self, self.isRunning, !self.capsuleController.isExpanded else { return }
             self.capsuleController.show()
@@ -440,19 +352,7 @@ final class TouchBarWindowController: NSWindowController, NSWindowDelegate {
         installWorkspaceActions()
         configureDesktopCapsule()
         installWorkspaceObservers()
-        persistCurrentPixelSize()
-        reloadDesktopTheme()
-    }
-
-    func reloadDesktopTheme() {
-        let theme = DesktopThemePolicy.current
-        window?.backgroundColor = .clear
-        capture.setLuminanceKeyed(theme == .smoke)
-        desktopHost.apply(theme: theme)
-        rootView.apply(theme: theme)
-        capsuleView.apply(theme: theme)
-        configureDesktopCapsule()
-        updateFunctionKeyMonitoring()
+        onPixelSizeChanged?(mirrorPixelSize)
     }
 
     @available(*, unavailable)
@@ -465,11 +365,16 @@ final class TouchBarWindowController: NSWindowController, NSWindowDelegate {
         isRunning = true
         if workspaceObservers.isEmpty { installWorkspaceObservers() }
 
-        if !(displayPosition.restoresAutosavedFrame && hasRestoredFrame) {
-            positionWindow()
+        configureDesktopCapsule(on: NSScreen.main, animated: false)
+        capsuleController.start(waitForFirstFrame: !usesSoftwareWorkspace
+            && TouchBarPreferences.automaticMirrorSize && capturedPixels == nil)
+
+        capsuleController.onExpansionChanged = { [weak self] _ in
+            self?.synchronizePhysicalTouchBar()
+            self?.updateQuotaRefreshActivity()
         }
-        configureDesktopCapsule()
-        capsuleController.start()
+        capsuleController.onAnimationStarted = { [weak self] in self?.synchronizePhysicalTouchBar() }
+        capsuleController.onAnimationCompleted = { [weak self] in self?.synchronizePhysicalTouchBar() }
 
         let enterWorkspace =
             SoftwareWorkspaceLaunchPolicy.shouldEnterWorkspaceAtLaunch(
@@ -506,6 +411,10 @@ final class TouchBarWindowController: NSWindowController, NSWindowDelegate {
         capsuleController.stop()
         functionKeyMonitor.stop()
         capture.shutdown()
+        if let screenObserver {
+            NotificationCenter.default.removeObserver(screenObserver)
+            self.screenObserver = nil
+        }
         let center = NSWorkspace.shared.notificationCenter
         workspaceObservers.forEach(center.removeObserver)
         workspaceObservers.removeAll()
@@ -515,43 +424,10 @@ final class TouchBarWindowController: NSWindowController, NSWindowDelegate {
         }
     }
 
-    func setDisplayPosition(_ position: TouchBarDisplayPosition) {
-        displayPosition = position
-        TouchBarPreferences.displayPosition = position
-        if position.restoresAutosavedFrame, let window,
-           window.setFrameUsingName(TouchBarPreferences.mirrorWindowAutosaveName) {
-            hasRestoredFrame = true
-            capsuleController.setExpanded(capsuleController.isExpanded, animated: false)
-            spaceVisibilityMonitor?.refresh()
-            return
-        }
-        hasRestoredFrame = false
-        positionWindow()
-    }
-
-    var customTopLeft: CGPoint {
-        guard let window else {
-            return TouchBarPreferences.hasCustomTopLeft
-                ? TouchBarPreferences.customTopLeft
-                : defaultCustomTopLeftFallback()
-        }
-        return CGPoint(x: window.frame.minX, y: window.frame.maxY)
-    }
-
-    func setCustomTopLeft(_ topLeft: CGPoint) {
-        TouchBarPreferences.customTopLeft = topLeft
-        onCustomTopLeftChanged?(topLeft)
-        if displayPosition.usesCustomTopLeft {
-            positionWindow()
-        }
-    }
-
-
     func suppressPhysicalSwitcherCloseBox() {
         if wakeTouchBarController.isPresented { wakeTouchBarController.present() }
         else { switcherTouchBarController.suppressCloseBox() }
     }
-
 
     func ensurePhysicalSwitcherPresented() {
         synchronizePhysicalTouchBar()
@@ -562,7 +438,16 @@ final class TouchBarWindowController: NSWindowController, NSWindowDelegate {
         capsuleController.toggle()
     }
 
-    var mirrorPixelSize: CGSize { TouchBarPreferences.mirrorPixelSize }
+    private(set) var mirrorPixelSize = TouchBarPreferences.mirrorPixelSize
+
+    func refreshMirrorSize() {
+        guard !updatingGeometry, let window, let screen = window.screen ?? NSScreen.main else { return }
+        updatingGeometry = true
+        defer { updatingGeometry = false }
+        configureDesktopCapsule(on: screen, animated: false)
+        spaceVisibilityMonitor?.refresh()
+        onPixelSizeChanged?(mirrorPixelSize)
+    }
 
     func setMirrorPixelSize(_ pixelSize: CGSize) {
         TouchBarPreferences.mirrorPixelSize = CGSize(
@@ -570,7 +455,7 @@ final class TouchBarWindowController: NSWindowController, NSWindowDelegate {
             height: max(pixelSize.height.rounded(), 1)
         )
         configureDesktopCapsule()
-        persistCurrentPixelSize()
+        onPixelSizeChanged?(mirrorPixelSize)
     }
 
     var workspaceStartupScene: WorkspaceStartupScene {
@@ -581,70 +466,12 @@ final class TouchBarWindowController: NSWindowController, NSWindowDelegate {
         WorkspacePreferences.startupScene = scene
     }
 
+    func windowDidChangeBackingProperties(_ notification: Notification) {
+        refreshMirrorSize()
+    }
+
     func windowDidChangeScreen(_ notification: Notification) {
-        configureDesktopCapsule()
-        spaceVisibilityMonitor?.refresh()
-    }
-
-    func positionWindow() {
-        guard let window else { return }
-        guard let screen = NSScreen.main ?? NSScreen.screens.first else { return }
-        let visibleFrame = screen.visibleFrame
-        let frame = window.frame
-        let mirrorSize = capsuleView.expandedSize
-        let mirrorX = visibleFrame.midX - mirrorSize.width / 2
-        let origin: NSPoint
-        switch displayPosition {
-        case .bottom:
-            origin = NSPoint(x: mirrorX, y: screen.frame.minY)
-        case .top:
-            origin = NSPoint(
-                x: mirrorX,
-                y: visibleFrame.maxY - frame.height - 18
-            )
-        case .center:
-            origin = NSPoint(
-                x: mirrorX,
-                y: visibleFrame.midY - frame.height / 2
-            )
-        case .lastSaved:
-
-            origin = NSPoint(x: mirrorX, y: screen.frame.minY)
-        case .custom:
-            let topLeft: CGPoint
-            if TouchBarPreferences.hasCustomTopLeft {
-                topLeft = TouchBarPreferences.customTopLeft
-            } else {
-                topLeft = CGPoint(
-                    x: mirrorX,
-                    y: screen.frame.minY + frame.height
-                )
-                TouchBarPreferences.customTopLeft = topLeft
-                onCustomTopLeftChanged?(topLeft)
-            }
-
-            origin = NSPoint(x: topLeft.x, y: topLeft.y - frame.height)
-        }
-        window.setFrameOrigin(origin)
-        spaceVisibilityMonitor?.refresh()
-    }
-
-    private func defaultCustomTopLeftFallback() -> CGPoint {
-        let screen = NSScreen.main ?? NSScreen.screens.first
-        let visibleFrame = screen?.visibleFrame ?? .zero
-        let scale = screen?.backingScaleFactor ?? 2
-        let mirrorPointSize = TouchBarWindowMetrics.pointSize(
-            forPixelSize: TouchBarPreferences.mirrorPixelSize,
-            backingScaleFactor: scale
-        )
-        let mirrorX = visibleFrame.midX - mirrorPointSize.width / 2
-        let bottomY = screen?.frame.minY ?? 0
-        return CGPoint(x: mirrorX, y: bottomY + mirrorPointSize.height)
-    }
-
-    private func persistCurrentPixelSize() {
-        let pixelSize = mirrorPixelSize
-        onPixelSizeChanged?(pixelSize)
+        refreshMirrorSize()
     }
 
     private func installWorkspaceActions() {
@@ -655,7 +482,6 @@ final class TouchBarWindowController: NSWindowController, NSWindowDelegate {
             view.onOpenCustomApp = { [weak self] app in self?.openCustomWorkspaceApp(app) }
             if let self {
                 view.showQuota(self.quotaStore.boardState())
-                if let state = self.physicalQuotaScrollState { view.mirrorQuotaScrollState(state) }
             }
         }
         switcherTouchBarController.onCollapse = { [weak self] in self?.capsuleController.setExpanded(false) }
@@ -663,8 +489,6 @@ final class TouchBarWindowController: NSWindowController, NSWindowDelegate {
             self?.toggleWorkspace()
         }
     }
-
-    private var physicalQuotaScrollState: QuotaScrollState?
 
     private func physicalWorkspace() -> WorkspaceTouchBarController {
         if let workspaceTouchBarController { return workspaceTouchBarController }
@@ -674,10 +498,6 @@ final class TouchBarWindowController: NSWindowController, NSWindowDelegate {
         controller.onOpenSettings = { [weak self] in self?.onOpenSettings?() }
         controller.onOpenCustomApp = { [weak self] app in self?.openCustomWorkspaceApp(app) }
         controller.onPresentationInterrupted = { [weak self] in self?.handleWorkspacePresentationInterrupted() }
-        controller.onQuotaScrollStateChanged = { [weak self] state in
-            self?.physicalQuotaScrollState = state
-            self?.rootView.loadedWorkspaceView?.mirrorQuotaScrollState(state)
-        }
         workspaceTouchBarController = controller
         return controller
     }
@@ -704,16 +524,19 @@ final class TouchBarWindowController: NSWindowController, NSWindowDelegate {
         }
     }
 
-    private func configureDesktopCapsule() {
-        let leftAnchor = window.map {
-            CGPoint(x: $0.frame.minX + 1, y: $0.frame.minY + 1)
+    private func configureDesktopCapsule(on target: NSScreen? = nil, animated: Bool = true) {
+        let screen = target ?? window?.screen ?? NSScreen.main
+        let scale = screen?.backingScaleFactor ?? 2
+        if TouchBarPreferences.automaticMirrorSize, let capturedPixels, let screen {
+            mirrorPixelSize = TouchBarWindowMetrics.matchedPixels(
+                capture: capturedPixels, pixelsPerBarPixel: TouchBarWindowMetrics.displayScale(for: screen),
+                availableWidth: screen.visibleFrame.width * scale
+            )
+        } else {
+            mirrorPixelSize = TouchBarPreferences.mirrorPixelSize
         }
-        let screen = leftAnchor.flatMap { point in NSScreen.screens.first { $0.frame.contains(point) } }
-            ?? window?.screen ?? NSScreen.main
-        capsuleController.configure(
-            pixelSize: TouchBarPreferences.mirrorPixelSize,
-            backingScaleFactor: screen?.backingScaleFactor ?? 2
-        )
+        capsuleController.configure(pixelSize: mirrorPixelSize, backingScaleFactor: scale,
+                                    screenFrame: screen?.frame, animated: animated)
     }
 
     private var desktopTouchBarPresentation: DesktopTouchBarPresentation {
@@ -737,14 +560,14 @@ final class TouchBarWindowController: NSWindowController, NSWindowDelegate {
             switcherTouchBarController.dismiss()
             capture.stop()
         case .wake:
-            physicalWorkspacePresentationTask?.cancel()
-            physicalWorkspacePresentationTask = nil
             rootView.suppressesCapture = true
             capture.pause()
             workspaceTouchBarController?.dismiss()
             switcherTouchBarController.dismiss()
             wakeTouchBarController.present()
         case .scene:
+            let restoringWorkspace = wakeTouchBarController.isPresented && rootView.scene == .workspace
+            if restoringWorkspace { rootView.beginSceneTransitionCover() }
             wakeTouchBarController.dismiss()
             if rootView.scene == .workspace {
                 if workspaceTouchBarController?.isPresented != true {
@@ -755,6 +578,7 @@ final class TouchBarWindowController: NSWindowController, NSWindowDelegate {
             }
             rootView.suppressesCapture = false
             capture.start()
+            if restoringWorkspace { rootView.scheduleSceneTransitionCoverFade() }
         }
     }
 
@@ -774,7 +598,6 @@ final class TouchBarWindowController: NSWindowController, NSWindowDelegate {
         }
         switcherTouchBarController.present()
     }
-
 
     private func enterSoftwareWorkspace() {
         beginWorkspaceSession()
@@ -799,7 +622,7 @@ final class TouchBarWindowController: NSWindowController, NSWindowDelegate {
     }
 
     private func enterHardwareWorkspace(isLaunch: Bool) {
-        let generation = beginWorkspaceSession()
+        beginWorkspaceSession()
         if !isLaunch {
             rootView.beginSceneTransitionCover()
         }
@@ -813,20 +636,7 @@ final class TouchBarWindowController: NSWindowController, NSWindowDelegate {
             return
         }
 
-        if rootView.desktopTheme == .glass {
-            rootView.setWorkspaceFallbackVisible(false)
-            updateDesktopInteraction()
-            configureDesktopCapsule()
-            physicalWorkspacePresentationTask = Task { @MainActor [weak self] in
-                try? await Task.sleep(for: .milliseconds(17))
-                guard !Task.isCancelled, let self,
-                      self.canUpdateWorkspace(from: generation) else { return }
-                self.physicalWorkspacePresentationTask = nil
-                self.completeHardwareWorkspacePresentation(isLaunch: isLaunch)
-            }
-        } else {
-            completeHardwareWorkspacePresentation(isLaunch: isLaunch)
-        }
+        completeHardwareWorkspacePresentation(isLaunch: isLaunch)
     }
 
     private func completeHardwareWorkspacePresentation(isLaunch: Bool) {
@@ -880,7 +690,6 @@ final class TouchBarWindowController: NSWindowController, NSWindowDelegate {
 
         guard !usesSoftwareWorkspace else { return }
 
-
         resumeToWorkspace = true
         cancelWorkspaceAsyncWork(invalidateSession: true)
         rootView.beginSceneTransitionCover()
@@ -899,11 +708,6 @@ final class TouchBarWindowController: NSWindowController, NSWindowDelegate {
     func quotaProviderChoices() -> [QuotaProviderChoice] {
         let live = quotaStore.providerChoices()
         return live.isEmpty ? WorkspacePreferences.seenQuotaProviders : live
-    }
-
-    func reloadWorkspaceRegionLayout() {
-        rootView.loadedWorkspaceView?.needsLayout = true
-        workspaceTouchBarController?.reloadRegionLayout()
     }
 
     func reloadQuotaVisibilityFromPreferences() {
@@ -977,8 +781,6 @@ final class TouchBarWindowController: NSWindowController, NSWindowDelegate {
     }
 
     private func cancelWorkspaceAsyncWork(invalidateSession: Bool) {
-        physicalWorkspacePresentationTask?.cancel()
-        physicalWorkspacePresentationTask = nil
         quotaRefreshTask?.cancel()
         quotaRefreshTask = nil
         if invalidateSession {
@@ -995,6 +797,11 @@ final class TouchBarWindowController: NSWindowController, NSWindowDelegate {
     }
 
     private func installWorkspaceObservers() {
+        screenObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in self?.refreshMirrorSize() }
+        }
         let center = NSWorkspace.shared.notificationCenter
         workspaceObservers.append(center.addObserver(
             forName: NSWorkspace.didActivateApplicationNotification,

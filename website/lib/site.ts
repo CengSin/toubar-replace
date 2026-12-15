@@ -13,5 +13,3 @@ export const SITE = {
   mac: "macOS 14 及以上",
   openUsage: "https://github.com/robinebers/openusage",
 } as const;
-
-export const THEME_KEY = "toubar-theme";

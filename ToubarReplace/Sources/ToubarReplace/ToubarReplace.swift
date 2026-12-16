@@ -178,6 +178,7 @@ final class ToubarReplaceAppDelegate: NSObject, NSApplicationDelegate {
             onCustomAppsChanged: { [weak self] in
                 self?.windowController?.reloadCustomAppsFromPreferences()
             },
+            previewState: { [weak self] in self?.windowController?.quotaPreviewState ?? .empty },
             onQuotaVisibilityChanged: { [weak self] in
                 self?.windowController?.reloadQuotaVisibilityFromPreferences()
             },

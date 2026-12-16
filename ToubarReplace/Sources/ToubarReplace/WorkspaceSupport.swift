@@ -28,11 +28,9 @@ enum WorkspaceStartupScenePolicy {
 }
 
 enum WorkspacePreferences {
+
     private static let startupSceneKey =
         "ToubarReplace.workspace.startupScene"
-
-
-
 
     static var startupScene: WorkspaceStartupScene {
         get {
@@ -82,7 +80,6 @@ enum WorkspacePreferences {
         }
         hiddenQuotaProviderIDs = hidden
     }
-
 
     static var seenQuotaProviders: [QuotaProviderChoice] {
         get {
@@ -137,8 +134,6 @@ enum WorkspacePreferences {
             .union(hiddenAccounts.map(\.rawValue))
     }
 
-
-
     static var customApps: [CustomWorkspaceApp] {
         get {
             guard
@@ -173,7 +168,6 @@ struct SeenQuotaProviderRecord: Codable, Equatable {
     var title: String
 }
 
-
 struct CustomWorkspaceApp: Codable, Equatable {
 
     var bundleIdentifier: String?
@@ -206,9 +200,6 @@ struct CustomWorkspaceApp: Codable, Equatable {
 enum CustomWorkspaceAppList {
     static let maxCount = 5
 
-
-
-
     static func normalized(_ apps: [CustomWorkspaceApp]) -> [CustomWorkspaceApp] {
         var result: [CustomWorkspaceApp] = []
         for app in apps {
@@ -220,8 +211,6 @@ enum CustomWorkspaceAppList {
         }
         return result
     }
-
-
 
     static func adding(
         _ app: CustomWorkspaceApp,
@@ -236,8 +225,6 @@ enum CustomWorkspaceAppList {
         result.append(app)
         return result
     }
-
-
 
     static func replacing(
         at index: Int,

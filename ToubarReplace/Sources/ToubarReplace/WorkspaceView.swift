@@ -10,7 +10,7 @@ final class WorkspaceBarView: NSView {
     private let switcherButton = WorkspaceChromeButton()
     private let collapseButton = DesktopCapsuleButton(frame: .zero)
     private let trayView = NSView()
-    private let quotaPlate = QuotaPlateView()
+    private let quotaPlate = WorkspaceMetricsView(frame: .zero)
     private let customAppsView = WorkspaceCustomAppsView()
     private let zoneDivider = NSView()
     var onToggleWorkspace: (() -> Void)?
@@ -80,6 +80,10 @@ final class WorkspaceBarView: NSView {
     func reloadCustomAppsFromPreferences() {
         customAppsView.display(apps: WorkspacePreferences.customApps)
         needsLayout = true
+    }
+
+    func showWindowServerLoad(_ percent: Double?) {
+        quotaPlate.showLoad(percent)
     }
 
     func showQuota(_ state: QuotaBoardState) {

@@ -73,7 +73,7 @@ enum WorkspaceTouchBarLayout {
 
     static let quotaGroupMinimumWidth: CGFloat = 144
 
-    static let quotaGroupTwoMetricMinimumWidth: CGFloat = 104
+    static let quotaGroupTwoMetricMinimumWidth: CGFloat = 128
     static let quotaGroupSpacing: CGFloat = 4
 
     static func quotaGroupMinimumWidth(showsFiveHour: Bool) -> CGFloat {
@@ -218,17 +218,18 @@ enum WorkspaceTouchBarLayout {
         if flags.isEmpty {
             return ([], width, false)
         }
-        var widths = flags.map { quotaGroupMinimumWidth(showsFiveHour: $0) }
+        var widths = flags.map { hasShort in
+            quotaGroupMinimumWidth(showsFiveHour: hasShort)
+        }
         let spacing = CGFloat(flags.count - 1) * quotaGroupSpacing
         let contentMin = widths.reduce(0, +) + spacing
         if contentMin > width + 0.5 {
             return (widths, contentMin, true)
         }
 
-        let columns = flags.map { $0 ? CGFloat(3) : CGFloat(2) }
-        let extra = min(max(width - contentMin, 0) / columns.reduce(0, +), 28)
+        let extra = min(max(width - contentMin, 0) / CGFloat(flags.count), 12)
         for index in widths.indices {
-            widths[index] += extra * columns[index]
+            widths[index] += extra
         }
         return (widths, widths.reduce(0, +) + spacing, false)
     }
@@ -270,7 +271,6 @@ enum WorkspaceTouchBarStyle {
     static let dividerColor = NSColor(srgbRed: 41/255, green: 41/255, blue: 41/255, alpha: 1)
     static let primaryTextColor = NSColor(srgbRed: 245/255, green: 245/255, blue: 247/255, alpha: 1)
     static let secondaryTextColor = NSColor(srgbRed: 152/255, green: 152/255, blue: 157/255, alpha: 1)
-    static let amberAccent = NSColor(srgbRed: 1, green: 179/255, blue: 64/255, alpha: 1)
     static let countdownColor = NSColor(srgbRed: 100/255, green: 210/255, blue: 1, alpha: 1)
     static let controlHeight: CGFloat = 30
     static let cornerRadius: CGFloat = 8
@@ -293,15 +293,11 @@ enum WorkspaceTouchBarStyle {
     }
 
     @MainActor
-    static let quotaValueFont: NSFont = {
-        let base = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .semibold)
-        return base.fontDescriptor.withDesign(.rounded)
-            .flatMap { NSFont(descriptor: $0, size: 11) } ?? base
-    }()
+    static let quotaValueFont = NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .semibold)
 
     @MainActor
     static var microFont: NSFont {
-        NSFont.systemFont(ofSize: 8.5, weight: .medium)
+        NSFont.systemFont(ofSize: 9, weight: .medium)
     }
 
     static let balanceColor = NSColor(
@@ -853,85 +849,46 @@ final class WorkspaceCustomAppsView: NSView {
 
 @MainActor
 final class QuotaMetricView: NSView {
-    private let valueLabel = NSTextField(labelWithString: "")
-    private let caption = NSTextField(labelWithString: "")
+    private(set) var text = NSAttributedString()
 
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        valueLabel.alignment = .center
-        valueLabel.lineBreakMode = .byClipping
-        addSubview(valueLabel)
-        caption.font = WorkspaceTouchBarStyle.microFont
-        caption.textColor = WorkspaceTouchBarStyle.secondaryTextColor
-        caption.alignment = .center
-        caption.lineBreakMode = .byClipping
-        addSubview(caption)
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
+    private var caption = NSAttributedString()
 
     func display(_ metric: QuotaMetric, color: NSColor? = nil) {
         let secondary = WorkspaceTouchBarStyle.secondaryTextColor
-        let primary = color ?? (WorkspaceTouchBarStyle.primaryTextColor)
-        caption.stringValue = metric.caption
-        caption.textColor = metric.isHighlighted ? WorkspaceTouchBarStyle.amberAccent : secondary
-        let foreground = metric.isHighlighted ? WorkspaceTouchBarStyle.amberAccent : (metric.isAvailable ? primary : secondary)
-        valueLabel.attributedStringValue = formattedValue(metric.valueText, color: foreground)
-    }
-
-    private func formattedValue(_ value: String, color: NSColor) -> NSAttributedString {
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.alignment = .center
-        let text = NSMutableAttributedString(string: value, attributes: [
-            .paragraphStyle: paragraph,
-            .font: WorkspaceTouchBarStyle.quotaValueFont,
-            .foregroundColor: color,
+        caption = NSAttributedString(string: color == nil ? metric.caption : "", attributes: [
+            .font: WorkspaceTouchBarStyle.microFont, .foregroundColor: secondary,
         ])
-        for (index, character) in value.utf16.enumerated() {
-            if character == 37 || character == 100 || character == 104 || character == 109 {
-                text.addAttributes([
-                    .font: NSFont.systemFont(ofSize: 9, weight: .regular),
-                    .foregroundColor: color.withAlphaComponent(0.7),
-                ], range: NSRange(location: index, length: 1))
-            }
-        }
-        return text
+        text = NSAttributedString(string: metric.valueText, attributes: [
+            .font: WorkspaceTouchBarStyle.quotaValueFont,
+            .foregroundColor: metric.isAvailable ? (color ?? WorkspaceTouchBarStyle.primaryTextColor) : secondary,
+        ])
+        needsDisplay = true
     }
 
-    private static let captionHeight: CGFloat = 10
-
-    override func layout() {
-        super.layout()
-        let captionHeight = Self.captionHeight
-        caption.frame = NSRect(x: 0, y: 0, width: bounds.width, height: captionHeight)
-        valueLabel.frame = NSRect(
-            x: 0,
-            y: captionHeight,
-            width: bounds.width,
-            height: max(bounds.height - captionHeight, 12)
-        )
+    override func draw(_ dirtyRect: NSRect) {
+        caption.draw(at: NSPoint(x: 0, y: floor((bounds.height - caption.size().height) / 2)))
+        let size = text.size()
+        text.draw(at: NSPoint(x: floor(bounds.width - size.width), y: floor((bounds.height - size.height) / 2)))
     }
-
 }
 
 @MainActor
 final class QuotaProviderGroupView: NSView {
     private let iconView = NSImageView()
     private let separator = CALayer()
-    var followsOrdinaryGroup = false {
+    var hasPrecedingGroup = false {
         didSet { updateSeparator() }
     }
 
     private func updateSeparator() {
-        separator.isHidden = !followsOrdinaryGroup || state?.isRecommended == true
+        separator.isHidden = !hasPrecedingGroup
     }
 
     private let fiveHourView = QuotaMetricView()
     private let weeklyView = QuotaMetricView()
     private let resetView = QuotaMetricView()
+    private let clock = NSImageView()
+    private let statusCaption = NSTextField(labelWithString: "")
     private(set) var state: QuotaProviderGroupState?
 
     override init(frame frameRect: NSRect) {
@@ -951,6 +908,13 @@ final class QuotaProviderGroupView: NSView {
         addSubview(fiveHourView)
         addSubview(weeklyView)
         addSubview(resetView)
+        clock.image = NSImage(systemSymbolName: "clock", accessibilityDescription: "重置")
+        clock.imageScaling = .scaleProportionallyUpOrDown
+        clock.contentTintColor = WorkspaceTouchBarStyle.countdownColor
+        addSubview(clock)
+        statusCaption.font = WorkspaceTouchBarStyle.microFont
+        statusCaption.textColor = WorkspaceTouchBarStyle.secondaryTextColor
+        addSubview(statusCaption)
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
     }
@@ -967,15 +931,16 @@ final class QuotaProviderGroupView: NSView {
             foregroundColor: WorkspaceTouchBarStyle.primaryTextColor
         )
         iconView.contentTintColor = WorkspaceTouchBarStyle.primaryTextColor
+        statusCaption.stringValue = state.balance?.caption ?? state.reset.caption
         resetView.isHidden = state.balance != nil
+        clock.isHidden = resetView.isHidden
         if let balance = state.balance {
             fiveHourView.isHidden = true
             weeklyView.display(QuotaMetric(caption: balance.caption,
-                                           value: balance.valueText, isHighlighted: false),
+                                           value: balance.valueText),
                               color: WorkspaceTouchBarStyle.balanceColor)
             toolTip = state.tooltip
             setAccessibilityLabel("\(state.title) 额度，\(balance.caption) \(balance.valueText)")
-            refreshChrome()
             needsLayout = true
             return
         }
@@ -987,8 +952,7 @@ final class QuotaProviderGroupView: NSView {
         weeklyView.display(state.weekly)
         resetView.display(state.reset, color: WorkspaceTouchBarStyle.countdownColor)
         toolTip = state.tooltip
-        setAccessibilityLabel("\(state.title) 额度")
-        refreshChrome()
+        setAccessibilityLabel(state.tooltip)
         needsLayout = true
     }
 
@@ -1001,32 +965,28 @@ final class QuotaProviderGroupView: NSView {
         guard bounds.width > 1, bounds.height > 1 else { return }
 
         separator.frame = CGRect(x: 0, y: floor((bounds.height - 16) / 2), width: 1, height: 16)
-        let pad: CGFloat = 6
-        let iconSize = min(WorkspaceTouchBarStyle.agentIconSize - 2, bounds.height - 6)
-        iconView.frame = NSRect(
-            x: pad,
-            y: floor((bounds.height - iconSize) / 2),
-            width: iconSize,
-            height: iconSize
-        )
-        let start = iconView.frame.maxX + 2
-        let width = max(bounds.width - start - 4, 24)
-        let height = min(bounds.height, 24)
-        let visible = [fiveHourView, weeklyView, resetView].filter { !$0.isHidden }
-        let column = floor(width / CGFloat(visible.count))
-        for (index, view) in visible.enumerated() {
-            let offset = CGFloat(index) * column
-            view.frame = NSRect(x: start + offset, y: floor((bounds.height - height) / 2),
-                                width: index == visible.count - 1 ? width - offset : column, height: height)
+        let iconSize = min(16, max(0, bounds.height - 6))
+        iconView.frame = NSRect(x: 4, y: floor(bounds.midY - iconSize / 2), width: iconSize, height: iconSize)
+        let start = iconView.frame.maxX + 3
+        let mid = floor(bounds.midY)
+        let right = bounds.width - 6
+        statusCaption.alignment = .right
+        if state?.balance != nil {
+            weeklyView.frame = NSRect(x: start, y: mid, width: right - start, height: 13)
+            statusCaption.frame = NSRect(x: start, y: mid - 13, width: right - start, height: 13)
+            return
         }
+        let split = floor(start + (right - start) / 2)
+        let leftWidth = fiveHourView.isHidden ? 46 : split - start - 3
+        fiveHourView.frame = NSRect(x: start, y: mid, width: leftWidth, height: 13)
+        weeklyView.frame = NSRect(x: start, y: fiveHourView.isHidden ? mid - 6 : mid - 13,
+                                  width: leftWidth, height: 13)
+        resetView.frame = NSRect(x: start + leftWidth + 4, y: mid - 13,
+                                 width: right - start - leftWidth - 4, height: 13)
+        statusCaption.frame = NSRect(x: right - 24, y: mid, width: 26, height: 13)
+        clock.frame = NSRect(x: right - 34, y: mid + 2, width: 9, height: 9)
     }
 
-    private func refreshChrome() {
-        updateSeparator()
-        layer?.borderWidth = state?.isRecommended == true ? 1 : 0
-        layer?.borderColor = WorkspaceTouchBarStyle.amberAccent.withAlphaComponent(0.7).cgColor
-
-    }
 }
 
 @MainActor
@@ -1104,7 +1064,7 @@ final class QuotaPlateView: NSView {
         for group in state.groups {
             let view = retainedViews.removeValue(forKey: group.provider) ?? QuotaProviderGroupView()
             if view.state != group { view.display(group) }
-            view.followsOrdinaryGroup = groupViews.last?.state?.isRecommended == false
+            view.hasPrecedingGroup = !groupViews.isEmpty
             if view.superview == nil { documentView.addSubview(view) }
             groupViews.append(view)
         }
@@ -1218,7 +1178,7 @@ final class WorkspaceTouchBarController: NSObject, NSTouchBarDelegate {
     }
 
     private let touchBar = NSTouchBar()
-    private let quotaPlate = QuotaPlateView()
+    private let quotaPlate = WorkspaceMetricsView(frame: .zero)
     private let customAppsView = WorkspaceCustomAppsView()
     private let returnView = WorkspaceReturnItemView()
     private lazy var contentView = WorkspaceTouchBarContentView(
@@ -1331,6 +1291,10 @@ final class WorkspaceTouchBarController: NSObject, NSTouchBarDelegate {
         TBRSetSystemModalShowsCloseBoxWhenFrontMost(true)
         previousPresentationMode = nil
         hadPreviousPresentationMode = false
+    }
+
+    func showWindowServerLoad(_ percent: Double?) {
+        quotaPlate.showLoad(percent)
     }
 
     func showQuota(_ state: QuotaBoardState) {

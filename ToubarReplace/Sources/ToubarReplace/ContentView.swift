@@ -248,6 +248,7 @@ final class TouchBarWindowController: NSWindowController, NSWindowDelegate {
     private var isHardwareSessionPaused = false
     private var isRunning = false
     private var workspaceGeneration: UInt64 = 0
+    private var loadRefreshTask: Task<Void, Never>?
     private var quotaRefreshTask: Task<Void, Never>?
     private var hardwareResumeTask: Task<Void, Never>?
     private var unlockObserver: NSObjectProtocol?
@@ -371,7 +372,7 @@ final class TouchBarWindowController: NSWindowController, NSWindowDelegate {
 
         capsuleController.onExpansionChanged = { [weak self] _ in
             self?.synchronizePhysicalTouchBar()
-            self?.updateQuotaRefreshActivity()
+            self?.updateWorkspaceRefreshActivity()
         }
         capsuleController.onAnimationStarted = { [weak self] in self?.synchronizePhysicalTouchBar() }
         capsuleController.onAnimationCompleted = { [weak self] in self?.synchronizePhysicalTouchBar() }
@@ -710,13 +711,15 @@ final class TouchBarWindowController: NSWindowController, NSWindowDelegate {
         return live.isEmpty ? WorkspacePreferences.seenQuotaProviders : live
     }
 
+    var quotaPreviewState: QuotaBoardState { quotaStore.boardState() }
+
     func reloadQuotaVisibilityFromPreferences() {
         applyQuotaPlate()
     }
 
     private func refreshQuotaDisplay() {
         applyQuotaPlate()
-        updateQuotaRefreshActivity()
+        updateWorkspaceRefreshActivity()
     }
 
     private func applyQuotaPlate() {
@@ -725,14 +728,22 @@ final class TouchBarWindowController: NSWindowController, NSWindowDelegate {
         workspaceTouchBarController?.showQuota(state)
     }
 
-    private func updateQuotaRefreshActivity() {
+    private func updateWorkspaceRefreshActivity() {
         guard isRunning, !isHardwareSessionPaused, capsuleController.isExpanded, rootView.scene == .workspace else {
-            quotaRefreshTask?.cancel()
-            quotaRefreshTask = nil
+            cancelWorkspaceAsyncWork(invalidateSession: false)
             return
         }
         guard quotaRefreshTask == nil else { return }
         let generation = workspaceGeneration
+        loadRefreshTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                let percent = await WindowServerLoad.sample()
+                guard !Task.isCancelled, self?.canUpdateWorkspace(from: generation) == true else { return }
+                self?.rootView.loadedWorkspaceView?.showWindowServerLoad(percent)
+                self?.workspaceTouchBarController?.showWindowServerLoad(percent)
+                try? await Task.sleep(for: .seconds(3), tolerance: .milliseconds(300))
+            }
+        }
         quotaRefreshTask = Task { @MainActor [weak self] in
             await self?.loadOpenUsageQuota(generation: generation)
             while !Task.isCancelled {
@@ -781,6 +792,8 @@ final class TouchBarWindowController: NSWindowController, NSWindowDelegate {
     }
 
     private func cancelWorkspaceAsyncWork(invalidateSession: Bool) {
+        loadRefreshTask?.cancel()
+        loadRefreshTask = nil
         quotaRefreshTask?.cancel()
         quotaRefreshTask = nil
         if invalidateSession {
@@ -860,7 +873,7 @@ final class TouchBarWindowController: NSWindowController, NSWindowDelegate {
             sceneIsWorkspace: rootView.scene == .workspace
         )
         isHardwareSessionPaused = true
-        updateQuotaRefreshActivity()
+        updateWorkspaceRefreshActivity()
         wakeTouchBarController.dismiss()
         updateFunctionKeyMonitoring()
         if rootView.scene == .workspace, !usesSoftwareWorkspace {
@@ -901,6 +914,6 @@ final class TouchBarWindowController: NSWindowController, NSWindowDelegate {
         }
         resumeToWorkspace = false
         synchronizePhysicalTouchBar()
-        updateQuotaRefreshActivity()
+        updateWorkspaceRefreshActivity()
     }
 }

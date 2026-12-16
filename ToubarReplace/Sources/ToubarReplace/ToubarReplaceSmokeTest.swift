@@ -60,15 +60,30 @@ enum ToubarReplaceSmokeTest {
             defaults.removePersistentDomain(forName: guardSuite)
         }
 
+        expect(WindowServerLoad.percentage(" 2 WindowServerHelper\n 123.4 WindowServer  ") == 123.4
+            && WindowServerLoad.percentage("nan WindowServer") == nil
+            && WindowServerLoad.percentage("") == nil,
+            "WindowServer 应精确匹配进程名并保留多核占用", failures: &failures)
+        for width: CGFloat in [170, 540] {
+            let metrics = WorkspaceMetricsView(frame: NSRect(x: 0, y: 0, width: width, height: 26))
+            metrics.showLoad(123.4)
+            metrics.layoutSubtreeIfNeeded()
+            let labels = metrics.subviews.compactMap { $0 as? NSTextField }
+            let plate = metrics.subviews.first { $0 is QuotaPlateView }
+            expect(labels.count == 2 && labels.last?.stringValue == "123.4%"
+                && labels.allSatisfy { metrics.bounds.contains($0.frame) && $0.intrinsicContentSize.width <= $0.frame.width && $0.frame.minX > (plate?.frame.maxX ?? width) },
+                "负载区域应与额度横滑区分开", failures: &failures)
+        }
+
         let physicalTray = WorkspaceTouchBarLayout.trayFrame(in: NSRect(x: 0, y: 0, width: 956, height: 30))
         let fixedZones = WorkspaceTouchBarLayout.trayZoneFrames(tray: physicalTray)
         let quotaWidth = WorkspaceTouchBarLayout.zoneContentRect(fixedZones.quota).width
         let appWidth = WorkspaceTouchBarLayout.zoneContentRect(fixedZones.apps).width
-        let fourCards = WorkspaceTouchBarLayout.quotaScrollArrangement(plateWidth: quotaWidth, groupCount: 4)
+        let fourCards = WorkspaceTouchBarLayout.quotaScrollArrangement(plateWidth: quotaWidth - WorkspaceMetricsView.loadWidth - 4, groupCount: 4)
         expect(fixedZones.quota.width == floor((physicalTray.width - 12) * 0.6)
             && fixedZones.apps.maxX == physicalTray.maxX - 12 && fourCards.needsScroll
             && WorkspaceTouchBarLayout.equalSlotWidth(regionWidth: appWidth, slotCount: 6) >= 36,
-            "固定 6:4 布局应允许四张三指标卡横滑并容纳六个应用区按钮", failures: &failures)
+            "固定 6:4 布局应允许四张卡横滑并容纳六个应用区按钮", failures: &failures)
 
         expect(
             TouchBarWindowMetrics.defaultSize
@@ -300,7 +315,7 @@ enum ToubarReplaceSmokeTest {
                 && WorkspaceTouchBarLayout.slotVerticalInset == 2
                 && WorkspaceTouchBarLayout.trayTrailingSafeInset == 12
                 && WorkspaceTouchBarLayout.quotaGroupMinimumWidth == 144
-                && WorkspaceTouchBarLayout.quotaGroupTwoMetricMinimumWidth == 104
+                && WorkspaceTouchBarLayout.quotaGroupTwoMetricMinimumWidth == 128
                 && WorkspaceTouchBarLayout.quotaGroupSpacing == 4
                 && WorkspaceTouchBarStyle.controlHeight == 30
                 && WorkspaceTouchBarStyle.cornerRadius == 8
@@ -493,15 +508,13 @@ enum ToubarReplaceSmokeTest {
                     kind: .fiveHour,
                     remaining: 41,
                     limit: 100,
-                    resetAt: now.addingTimeInterval(3 * 3600 + 21 * 60),
-                    cycle: 5 * 3600
+                    resetAt: now.addingTimeInterval(3 * 3600 + 21 * 60)
                 ),
                 QuotaWindow(
                     kind: .weekly,
                     remaining: 78,
                     limit: 100,
-                    resetAt: now.addingTimeInterval(4 * 86400),
-                    cycle: 7 * 86400
+                    resetAt: now.addingTimeInterval(4 * 86400)
                 ),
             ],
             fetchedAt: now
@@ -513,8 +526,7 @@ enum ToubarReplaceSmokeTest {
                     kind: .fiveHour,
                     remaining: 20,
                     limit: 100,
-                    resetAt: now.addingTimeInterval(24 * 3600),
-                    cycle: 5 * 3600
+                    resetAt: now.addingTimeInterval(24 * 3600)
                 )
             ],
             fetchedAt: now
@@ -526,103 +538,10 @@ enum ToubarReplaceSmokeTest {
                     kind: .weekly,
                     remaining: 80,
                     limit: 100,
-                    resetAt: now.addingTimeInterval(72 * 3600),
-                    cycle: 7 * 86400
+                    resetAt: now.addingTimeInterval(72 * 3600)
                 )
             ],
             fetchedAt: now
-        )
-        let grokWeeklyLeftover = QuotaWindow(
-            kind: .weekly,
-            remaining: 92,
-            limit: 100,
-            resetAt: now.addingTimeInterval(53 * 3600),
-            cycle: 7 * 86400
-        )
-        let codexOnPaceSession = QuotaWindow(
-            kind: .fiveHour,
-            remaining: 91,
-            limit: 100,
-            resetAt: now.addingTimeInterval(2.8 * 3600),
-            cycle: 5 * 3600
-        )
-        expect(
-            QuotaRecommendationEngine.pressure(
-                window: grokWeeklyLeftover,
-                now: now
-            ) > QuotaRecommendationEngine.pressure(
-                window: codexOnPaceSession,
-                now: now
-            ),
-            "weekly leftover vs remaining cycle must outrank an on-pace session window",
-            failures: &failures
-        )
-        let grokOverSession = QuotaRecommendationEngine.recommend(
-            pools: [
-                QuotaPool(
-                    provider: .codex,
-                    windows: [codexOnPaceSession],
-                    fetchedAt: now
-                ),
-                QuotaPool(
-                    provider: .grokBuild,
-                    windows: [grokWeeklyLeftover],
-                    fetchedAt: now
-                ),
-            ],
-            now: now
-        )
-        expect(
-            grokOverSession?.provider == .grokBuild
-                && grokOverSession?.highlightedKind == .weekly,
-            "pressure ranking must prefer leftover weekly quota over a soon-reset session that is still on pace",
-            failures: &failures
-        )
-        let decision = QuotaRecommendationEngine.recommend(
-            pools: [codex, grokBuild, grokBots],
-            now: now
-        )
-        expect(
-            decision?.provider == .codex
-                && decision?.highlightedKind == .weekly,
-            "fuller weekly leftover relative to cycle remaining must outrank a behind-pace 5h window",
-            failures: &failures
-        )
-        let botsPressure = QuotaRecommendationEngine.pressure(
-            window: grokBots.windows[0],
-            now: now
-        )
-        let codexPressure = QuotaRecommendationEngine.pressure(
-            window: codex.windows[0],
-            now: now
-        )
-        expect(
-            codexPressure > botsPressure,
-            "leftover relative to cycle remaining must outrank a nearer empty-ish window",
-            failures: &failures
-        )
-        let emptyDecision = QuotaRecommendationEngine.recommend(
-            pools: [
-                QuotaPool(
-                    provider: .codex,
-                    windows: [
-                        QuotaWindow(
-                            kind: .weekly,
-                            remaining: 0,
-                            limit: 100,
-                            resetAt: now.addingTimeInterval(3600),
-                            cycle: 7 * 86400
-                        )
-                    ],
-                    fetchedAt: now
-                )
-            ],
-            now: now
-        )
-        expect(
-            emptyDecision == nil,
-            "exhausted pools must not be recommended",
-            failures: &failures
         )
         let boardState = QuotaBoardState.from(
             pools: [grokBuild, grokBots, codex],
@@ -630,19 +549,14 @@ enum ToubarReplaceSmokeTest {
             hiddenProviderIDs: []
         )
         expect(
-            boardState.groups.map(\.provider) == [.codex, .grokBuild, .grokBots]
-                && boardState.recommendedProvider == .codex
+            boardState.groups.map(\.provider) == [.grokBuild, .grokBots, .codex]
                 && boardState.groups.contains(where: {
                     $0.provider == .codex
-                        && $0.isRecommended
-                        && $0.weekly.isHighlighted
                         && $0.weekly.valueText == "80%"
                         && $0.reset.valueText == "3d0h"
                 })
                 && boardState.groups.contains(where: {
                     $0.provider == .grokBuild
-                        && !$0.isRecommended
-                        && !$0.fiveHour.isHighlighted
                         && $0.fiveHour.valueText == "41%"
                         && $0.reset.valueText == "4d0h"
                 })
@@ -651,7 +565,7 @@ enum ToubarReplaceSmokeTest {
                         && !$0.reset.isAvailable
                         && $0.reset.valueText == "—"
                 }),
-            "quota board must promote the recommended pool to the front, display remaining percentages, and time reset from the weekly window",
+            "quota board must preserve provider order, display remaining percentages, and time reset from the weekly window",
             failures: &failures
         )
         let hiddenCodex = QuotaBoardState.from(
@@ -661,16 +575,10 @@ enum ToubarReplaceSmokeTest {
         )
         expect(
             hiddenCodex.groups.map(\.provider) == [.grokBuild, .grokBots]
-                && hiddenCodex.recommendedProvider == .grokBuild
-                && hiddenCodex.groups.contains(where: {
-                    $0.provider == .grokBuild
-                        && $0.isRecommended
-                        && $0.weekly.isHighlighted
-                })
                 && !hiddenCodex.groups.contains(where: {
                     $0.provider == .codex
                 }),
-            "hidden quota providers must not appear on the board or win the recommendation",
+            "hidden quota providers must not appear on the board",
             failures: &failures
         )
         let weeklyOnlyBoard = QuotaBoardState.from(
@@ -682,8 +590,7 @@ enum ToubarReplaceSmokeTest {
                             kind: .weekly,
                             remaining: 80,
                             limit: 100,
-                            resetAt: now.addingTimeInterval(3 * 86400),
-                            cycle: 7 * 86400
+                            resetAt: now.addingTimeInterval(3 * 86400)
                         )
                     ],
                     fetchedAt: now
@@ -706,7 +613,7 @@ enum ToubarReplaceSmokeTest {
         weeklyOnlyPlate.layoutSubtreeIfNeeded()
         expect(
             weeklyOnlyPlate.groupViews.count == 1
-                && weeklyOnlyPlate.groupViews[0].frame.width == 160,
+                && weeklyOnlyPlate.groupViews[0].frame.width == 140,
             "a single weekly card should keep both metrics close to its icon",
             failures: &failures
         )
@@ -716,21 +623,21 @@ enum ToubarReplaceSmokeTest {
         )
         expect(
             twoGroupFit.needsScroll == false
-                && abs(twoGroupFit.contentWidth - 360) < 0.5
+                && abs(twoGroupFit.contentWidth - 316) < 0.5
                 && twoGroupFit.groupWidths.count == 2
                 && twoGroupFit.groupWidths.allSatisfy {
                     $0 >= WorkspaceTouchBarLayout.quotaGroupMinimumWidth
                 },
-            "two three-metric groups that fit must fill the plate without scrolling",
+            "two three-metric groups that fit must fit without scrolling",
             failures: &failures
         )
         let threeGroupScroll = WorkspaceTouchBarLayout.quotaScrollArrangement(
-            plateWidth: 360,
+            plateWidth: 320,
             groupCount: 3
         )
         expect(
             threeGroupScroll.needsScroll
-                && threeGroupScroll.contentWidth > 360
+                && threeGroupScroll.contentWidth > 320
                 && threeGroupScroll.groupWidths.allSatisfy {
                     abs(
                         $0 - WorkspaceTouchBarLayout.quotaGroupMinimumWidth
@@ -746,21 +653,22 @@ enum ToubarReplaceSmokeTest {
         expect(
             mixedWidths.needsScroll == false
                 && mixedWidths.groupWidths.count == 2
-                && abs(mixedWidths.groupWidths[0] - 208.8) < 0.5
-                && abs(mixedWidths.groupWidths[1] - 147.2) < 0.5,
-            "mixed cards should distribute spare width per visible metric",
+                && abs(mixedWidths.groupWidths[0] - 156) < 0.5
+                && abs(mixedWidths.groupWidths[1] - 140) < 0.5,
+            "mixed cards should cap spare width",
             failures: &failures
         )
         let liveMix = WorkspaceTouchBarLayout.quotaScrollArrangement(
             plateWidth: 614, showsFiveHourPerGroup: [true, false, false, false])
-        expect(abs(liveMix.contentWidth - 614) < 0.5
+        expect(abs(liveMix.contentWidth - 588) < 0.5
             && liveMix.groupWidths[0] < 1.5 * liveMix.groupWidths[1],
             "a lone short-term quota must not absorb the entire remaining width", failures: &failures)
+        quotaPlate.setFrameSize(NSSize(width: 240, height: 26))
         quotaPlate.display(boardState)
         quotaPlate.layoutSubtreeIfNeeded()
         expect(
             quotaPlate.groupViews.count == 3
-                && quotaPlate.groupViews.first?.state?.provider == .codex
+                && quotaPlate.groupViews.first?.state?.provider == .grokBuild
                 && quotaPlate.needsHorizontalScroll
                 && quotaPlate.contentWidth > quotaPlate.bounds.width
                 && quotaPlate.groupViews.allSatisfy { view in
@@ -868,20 +776,6 @@ enum ToubarReplaceSmokeTest {
                 return WorkspaceTouchBarStyle.providerIcon(for: provider) === icon
             },
             "quota providers must ship matching brand icons",
-            failures: &failures
-        )
-        expect(
-            QuotaProviderLaunch.matchingCustomApp(
-                provider: .codex,
-                apps: [
-                    CustomWorkspaceApp(
-                        bundleIdentifier: "com.openai.codex",
-                        applicationPath: "/Applications/Codex.app",
-                        displayName: "Codex"
-                    )
-                ]
-            )?.displayName == "Codex",
-            "recommended tap must resolve a matching pinned app",
             failures: &failures
         )
         let openUsageFixture = """
@@ -1168,9 +1062,8 @@ enum ToubarReplaceSmokeTest {
                 let board = QuotaBoardState.from(pools: pools, now: Date())
                 expect(pools.count == 1 && pools[0].windows.isEmpty
                         && board.groups.first?.balance?.valueText == expected
-                        && board.recommendedProvider == nil
                         && board.groups.first?.reset.isAvailable == false,
-                       "pay-as-you-go balances must preserve zero, fallback and debt without resets or recommendations",
+                       "pay-as-you-go balances must preserve zero, fallback and debt without resets",
                        failures: &failures)
             } catch { failures.append("balance fixture failed: \(error)") }
         }

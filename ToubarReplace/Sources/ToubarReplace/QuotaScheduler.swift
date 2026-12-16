@@ -1,7 +1,5 @@
 import Foundation
 
-
-
 struct QuotaProviderID: Hashable, Codable, Sendable, RawRepresentable {
     let rawValue: String
 
@@ -24,8 +22,6 @@ struct QuotaProviderID: Hashable, Codable, Sendable, RawRepresentable {
     static let ollama = QuotaProviderID("ollama")
     static let devin = QuotaProviderID("devin")
     static let openrouter = QuotaProviderID("openrouter")
-
-
 
     static let preferredDisplayOrder: [QuotaProviderID] = [
         .grokBuild, .grokBots, .codex, .cursor, .claude, .antigravity,
@@ -71,7 +67,6 @@ struct QuotaProviderID: Hashable, Codable, Sendable, RawRepresentable {
         }
     }
 
-
     var iconResourceName: String? {
         switch family {
         case .codex:
@@ -103,61 +98,6 @@ struct QuotaProviderID: Hashable, Codable, Sendable, RawRepresentable {
 
     var placeholderSymbolName: String { "percent" }
 
-    var bundleIdentifiers: [String] {
-        switch family {
-        case .codex:
-            return ["com.openai.codex"]
-        case .grokBuild, .grokBots:
-            return ["ai.xai.grok", "com.xai.grok"]
-        case .cursor:
-            return ["com.todesktop.230313mzl4w4u92"]
-        case .claude:
-            return ["com.anthropic.claudefordesktop"]
-        case .antigravity:
-            return ["com.google.antigravity"]
-        default:
-            return []
-        }
-    }
-
-    var applicationNames: [String] {
-        switch family {
-        case .codex:
-            return ["Codex"]
-        case .grokBuild, .grokBots:
-            return ["Grok"]
-        case .cursor:
-            return ["Cursor"]
-        case .claude:
-            return ["Claude"]
-        case .antigravity:
-            return ["Antigravity"]
-        case .copilot:
-            return ["GitHub Copilot"]
-        case .opencode:
-            return ["OpenCode"]
-        case .ollama:
-            return ["Ollama"]
-        case .devin:
-            return ["Devin"]
-        default:
-            return [displayName]
-        }
-    }
-
-    var fallbackURL: URL? {
-        switch family {
-        case .grokBots, .grokBuild:
-            return URL(string: "https://grok.com")
-        case .openrouter:
-            return URL(string: "https://openrouter.ai")
-        case .claude:
-            return URL(string: "https://claude.ai")
-        default:
-            return nil
-        }
-    }
-
     private static func titleCased(_ raw: String) -> String {
         raw.split { $0 == "." || $0 == "-" || $0 == "_" }
             .map { part in
@@ -180,22 +120,11 @@ struct QuotaWindow: Equatable, Sendable {
     var limit: Double
     var resetAt: Date
 
-
-    var cycle: TimeInterval
-
     var remainingRatio: Double {
         guard limit > 0 else { return 0 }
         return min(max(remaining / limit, 0), 1)
     }
 
-    func hoursUntilReset(now: Date) -> Double {
-        max(resetAt.timeIntervalSince(now) / 3_600, 0)
-    }
-
-    func cycleRemainingRatio(now: Date) -> Double {
-        guard cycle > 0 else { return 0 }
-        return min(max(resetAt.timeIntervalSince(now) / cycle, 0), 1)
-    }
 }
 
 struct QuotaBalance: Equatable, Sendable {
@@ -231,78 +160,10 @@ struct QuotaPool: Equatable, Sendable {
     }
 }
 
-struct QuotaDecision: Equatable, Sendable {
-    var provider: QuotaProviderID
-    var highlightedKind: QuotaWindowKind
-    var pressure: Double
-    var windows: [QuotaWindow]
-}
-
 enum QuotaRefreshSchedule {
 
     static let interval: TimeInterval = 5 * 60
 }
-
-
-
-
-
-
-enum QuotaRecommendationEngine {
-    static let minimumRemainingRatio: Double = 0.001
-    static let minimumCycleRemainingRatio: Double = 0.01
-
-    static func pressure(window: QuotaWindow, now: Date) -> Double {
-        let remaining = window.remainingRatio
-        guard remaining >= minimumRemainingRatio else { return 0 }
-        let cycleLeft = max(
-            window.cycleRemainingRatio(now: now),
-            minimumCycleRemainingRatio
-        )
-        return remaining / cycleLeft
-    }
-
-    static func recommend(
-        pools: [QuotaPool],
-        now: Date = Date()
-    ) -> QuotaDecision? {
-        var best: QuotaDecision?
-        for pool in pools {
-            guard let scored = bestWindow(in: pool, now: now) else { continue }
-            if let current = best {
-                if scored.pressure > current.pressure {
-                    best = scored
-                }
-            } else {
-                best = scored
-            }
-        }
-        return best
-    }
-
-    private static func bestWindow(
-        in pool: QuotaPool,
-        now: Date
-    ) -> QuotaDecision? {
-        var highlighted: QuotaWindow?
-        var highlightedPressure: Double = 0
-        for window in pool.windows {
-            let score = pressure(window: window, now: now)
-            if score > highlightedPressure {
-                highlighted = window
-                highlightedPressure = score
-            }
-        }
-        guard let highlighted, highlightedPressure > 0 else { return nil }
-        return QuotaDecision(
-            provider: pool.provider,
-            highlightedKind: highlighted.kind,
-            pressure: highlightedPressure,
-            windows: pool.windows
-        )
-    }
-}
-
 enum QuotaDisplayFormatting {
     static func percent(_ ratio: Double) -> String {
         "\(Int((ratio * 100).rounded()))%"
@@ -326,8 +187,6 @@ enum QuotaDisplayFormatting {
 struct QuotaMetric: Equatable {
     var caption: String
     var value: String?
-    var isHighlighted: Bool
-
     var valueText: String { value ?? "—" }
     var isAvailable: Bool { value != nil }
 }
@@ -339,17 +198,15 @@ struct QuotaProviderGroupState: Equatable {
     var weekly: QuotaMetric
     var reset: QuotaMetric
     var tooltip: String
-    var isRecommended: Bool
     var balance: QuotaBalance? = nil
 }
 
 struct QuotaBoardState: Equatable {
     var groups: [QuotaProviderGroupState]
-    var recommendedProvider: QuotaProviderID?
 
     var isEmpty: Bool { groups.isEmpty }
 
-    static let empty = QuotaBoardState(groups: [], recommendedProvider: nil)
+    static let empty = QuotaBoardState(groups: [])
 
     static func from(
         pools: [QuotaPool],
@@ -359,81 +216,51 @@ struct QuotaBoardState: Equatable {
         let visible = pools.filter {
             !hiddenProviderIDs.contains($0.provider.rawValue)
         }
-        let decision = QuotaRecommendationEngine.recommend(
-            pools: visible,
-            now: now
-        )
-        let groups = promoteRecommended(
-            visible.map { group(from: $0, decision: decision, now: now) },
-            recommended: decision?.provider
-        )
-        return QuotaBoardState(
-            groups: groups,
-            recommendedProvider: decision?.provider
-        )
-    }
-
-
-    static func promoteRecommended(
-        _ groups: [QuotaProviderGroupState],
-        recommended: QuotaProviderID?
-    ) -> [QuotaProviderGroupState] {
-        guard let recommended,
-              let index = groups.firstIndex(where: { $0.provider == recommended }),
-              index > 0
-        else { return groups }
-        var ordered = groups
-        let winner = ordered.remove(at: index)
-        ordered.insert(winner, at: 0)
-        return ordered
+        return QuotaBoardState(groups: visible.map { group(from: $0, now: now) })
     }
 
     private static func group(
         from pool: QuotaPool,
-        decision: QuotaDecision?,
         now: Date
     ) -> QuotaProviderGroupState {
+        let updated = "更新 " + pool.fetchedAt.formatted(date: .numeric, time: .standard)
         if let balance = pool.balance {
-            let empty = QuotaMetric(caption: "", value: nil, isHighlighted: false)
+            let empty = QuotaMetric(caption: "", value: nil)
             return QuotaProviderGroupState(
                 provider: pool.provider, title: pool.title,
                 fiveHour: empty, weekly: empty, reset: empty,
-                tooltip: "\(pool.title) · \(balance.caption) \(balance.valueText)",
-                isRecommended: false, balance: balance)
+                tooltip: "\(pool.title) · \(balance.caption) \(balance.valueText) · \(updated)",
+                balance: balance)
         }
         let fiveHour = pool.windows.first { $0.kind == .fiveHour }
         let weekly = pool.windows.first { $0.kind == .weekly }
-        let isRecommended = decision?.provider == pool.provider
-        let highlighted = isRecommended ? decision?.highlightedKind : nil
 
         let fiveMetric = QuotaMetric(
             caption: "5h",
             value: fiveHour.map {
                 QuotaDisplayFormatting.percent($0.remainingRatio)
-            },
-            isHighlighted: highlighted == .fiveHour
+            }
         )
         let weeklyMetric = QuotaMetric(
             caption: "周",
             value: weekly.map {
                 QuotaDisplayFormatting.percent($0.remainingRatio)
-            },
-            isHighlighted: highlighted == .weekly
+            }
         )
         let resetText = weekly.map {
             QuotaDisplayFormatting.countdown($0.resetAt.timeIntervalSince(now))
         }
         let resetMetric = QuotaMetric(
             caption: "重置",
-            value: resetText,
-            isHighlighted: false
+            value: resetText
         )
-        var tooltipParts = [pool.title]
+        var tooltipParts = [pool.title, "剩余额度"]
         if fiveMetric.isAvailable {
             tooltipParts.append("5h \(fiveMetric.valueText)")
         }
         tooltipParts.append("周 \(weeklyMetric.valueText)")
         tooltipParts.append("重置 \(resetMetric.valueText)")
+        tooltipParts.append(updated)
         let tooltip = tooltipParts.joined(separator: " · ")
         return QuotaProviderGroupState(
             provider: pool.provider,
@@ -441,8 +268,7 @@ struct QuotaBoardState: Equatable {
             fiveHour: fiveMetric,
             weekly: weeklyMetric,
             reset: resetMetric,
-            tooltip: tooltip,
-            isRecommended: isRecommended
+            tooltip: tooltip
         )
     }
 
@@ -454,10 +280,6 @@ final class QuotaSnapshotStore {
 
     func replace(_ pools: [QuotaPool]) {
         self.pools = pools
-    }
-
-    func decision(now: Date = Date()) -> QuotaDecision? {
-        QuotaRecommendationEngine.recommend(pools: pools, now: now)
     }
 
     func boardState(
@@ -474,29 +296,6 @@ final class QuotaSnapshotStore {
     func providerChoices() -> [QuotaProviderChoice] {
         pools.map {
             QuotaProviderChoice(id: $0.provider, title: $0.title)
-        }
-    }
-}
-
-enum QuotaProviderLaunch {
-    static func matchingCustomApp(
-        provider: QuotaProviderID,
-        apps: [CustomWorkspaceApp]
-    ) -> CustomWorkspaceApp? {
-        let identifiers = Set(provider.bundleIdentifiers)
-        if let match = apps.first(where: { app in
-            if let id = app.bundleIdentifier, identifiers.contains(id) {
-                return true
-            }
-            return false
-        }) {
-            return match
-        }
-        let names = provider.applicationNames.map { $0.lowercased() }
-        return apps.first { app in
-            names.contains { token in
-                app.displayName.lowercased().contains(token)
-            }
         }
     }
 }

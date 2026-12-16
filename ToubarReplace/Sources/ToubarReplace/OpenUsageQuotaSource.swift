@@ -159,11 +159,7 @@ enum OpenUsageLimitsMapper {
             ) else { continue }
             let candidate = (window: window, key: key, unit: resource.unit)
             if let current = byKind[kind] {
-                byKind[kind] = preferredResource(
-                    current,
-                    candidate,
-                    now: now
-                )
+                byKind[kind] = preferredResource(current, candidate)
             } else {
                 byKind[kind] = candidate
             }
@@ -223,23 +219,14 @@ enum OpenUsageLimitsMapper {
 
     private static func preferredResource(
         _ current: (window: QuotaWindow, key: String, unit: String?),
-        _ candidate: (window: QuotaWindow, key: String, unit: String?),
-        now: Date
+        _ candidate: (window: QuotaWindow, key: String, unit: String?)
     ) -> (window: QuotaWindow, key: String, unit: String?) {
         let currentRank = resourceRank(key: current.key, unit: current.unit)
         let candidateRank = resourceRank(key: candidate.key, unit: candidate.unit)
         if candidateRank != currentRank {
             return candidateRank < currentRank ? candidate : current
         }
-        let currentPressure = QuotaRecommendationEngine.pressure(
-            window: current.window,
-            now: now
-        )
-        let candidatePressure = QuotaRecommendationEngine.pressure(
-            window: candidate.window,
-            now: now
-        )
-        return candidatePressure > currentPressure ? candidate : current
+        return current
     }
 
     private static func resourceRank(key: String, unit: String?) -> Int {
@@ -281,8 +268,7 @@ enum OpenUsageLimitsMapper {
             kind: kind,
             remaining: remaining,
             limit: limit,
-            resetAt: resetAt,
-            cycle: cycle > 0 ? cycle : defaultCycle
+            resetAt: resetAt
         )
     }
 

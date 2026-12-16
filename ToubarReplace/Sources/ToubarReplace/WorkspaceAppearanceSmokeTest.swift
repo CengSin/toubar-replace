@@ -8,6 +8,10 @@ enum WorkspaceAppearanceSmokeTest {
             if !condition { failures.append(message) }
         }
 
+        let dial = WindowServerDial(frame: NSRect(origin: .zero, size: WindowServerDial.size))
+        dial.display(123.4)
+        check(dial.bounds.size == NSSize(width: 36, height: 36) && dial.layer?.cornerRadius == 18
+              && dial.accessibilityValue() as? String == "123%", "负载浮窗直径 36 pt，保留多核数值")
         let root = TouchBarRootView(frame: NSRect(x: 0, y: 0, width: 500, height: 30))
         if let context = CGContext(data: nil, width: 500, height: 30, bitsPerComponent: 8,
                                    bytesPerRow: 2000, space: CGColorSpaceCreateDeviceRGB(),
@@ -48,7 +52,7 @@ enum WorkspaceAppearanceSmokeTest {
         check(retainedGroup?.layer?.backgroundColor?.alpha == 0 && retainedGroup?.layer?.borderWidth == 0,
               "曜石黑普通订阅应使用透明背景")
         let resetLabel = retainedGroup?.subviews.compactMap { $0 as? QuotaMetricView }.last
-        let resetColor = resetLabel?.text.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor
+        let resetColor = resetLabel?.value.textColor
         check(resetColor == WorkspaceTouchBarStyle.countdownColor, "曜石黑倒计时应使用冰蓝色")
         plate.display(board)
         var updatedGroup = group
@@ -58,24 +62,36 @@ enum WorkspaceAppearanceSmokeTest {
               && retainedGroup?.layer?.cornerCurve == .continuous && retainedGroup?.layer?.borderWidth == 0,
               "in-place quota updates must refresh values")
         let values = retainedGroup?.subviews.compactMap { $0 as? QuotaMetricView }
-            .map { $0.text.string } ?? []
+            .map { $0.value.stringValue } ?? []
         check(values.contains { $0.hasSuffix("45%") }, "更新后的剩余额度必须显示为百分比")
         updatedGroup.fiveHour = QuotaMetric(caption: "5h", value: "100%")
         updatedGroup.weekly.value = "100%"
         updatedGroup.reset.value = "23h59m"
         let card = QuotaProviderGroupView(frame: NSRect(x: 0, y: 0, width: 144, height: 26))
-        for width: CGFloat in [144, 128] {
-            if width == 128 { updatedGroup.fiveHour.value = nil }
+        for width: CGFloat in [144, 104, 116, 144] {
+            updatedGroup.fiveHour.value = width < 144 ? nil : "100%"
             card.setFrameSize(NSSize(width: width, height: 26))
             card.display(updatedGroup)
             card.layoutSubtreeIfNeeded()
             let rows = card.subviews.compactMap { $0 as? QuotaMetricView }
-            check(rows.count == 3 && rows[0].frame.maxX == rows[1].frame.maxX
-                  && rows[1].frame.maxX < rows[2].frame.minX && !rows[2].isHidden
-                  && rows[2].frame.maxX == width - 6
-                  && rows.allSatisfy { $0.text.size().width <= $0.bounds.width && card.bounds.contains($0.frame) },
-                  "额度列和重置时间应对齐并完整显示")
+            let visible = rows.filter { !$0.isHidden }
+            check(visible.map { $0.caption.stringValue } == (width == 144 ? ["5h", "周", "重置"] : ["周", "重置"])
+                  && visible.first?.frame.minX == 20 && visible.last?.frame.maxX == width
+                  && zip(visible, visible.dropFirst()).allSatisfy { $0.frame.maxX == $1.frame.minX }
+                  && visible.allSatisfy {
+                      $0.value.frame.minY == 0 && $0.caption.frame.minY == 13
+                          && $0.value.lineBreakMode == .byClipping
+                          && $0.value.intrinsicContentSize.width <= $0.bounds.width
+                          && $0.caption.intrinsicContentSize.width <= $0.bounds.width
+                          && card.bounds.contains($0.frame)
+                  }, "额度列和重置时间应对齐并完整显示")
         }
+        updatedGroup.balance = QuotaBalance(amount: 12, unit: "USD", caption: "余额")
+        card.display(updatedGroup)
+        card.layoutSubtreeIfNeeded()
+        let balance = card.subviews.compactMap { $0 as? QuotaMetricView }.filter { !$0.isHidden }
+        check(balance.count == 1 && balance.first?.caption.stringValue == "余额"
+              && balance.first?.value.stringValue == updatedGroup.balance?.valueText, "按量计费只显示余额")
         plate.display(.empty)
         check(plate.groupViews.isEmpty && retainedGroup?.superview == nil,
               "removed providers must release their retained quota views")

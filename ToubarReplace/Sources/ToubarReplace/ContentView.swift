@@ -248,7 +248,6 @@ final class TouchBarWindowController: NSWindowController, NSWindowDelegate {
     private var isHardwareSessionPaused = false
     private var isRunning = false
     private var workspaceGeneration: UInt64 = 0
-    private var loadRefreshTask: Task<Void, Never>?
     private var quotaRefreshTask: Task<Void, Never>?
     private var hardwareResumeTask: Task<Void, Never>?
     private var unlockObserver: NSObjectProtocol?
@@ -711,8 +710,6 @@ final class TouchBarWindowController: NSWindowController, NSWindowDelegate {
         return live.isEmpty ? WorkspacePreferences.seenQuotaProviders : live
     }
 
-    var quotaPreviewState: QuotaBoardState { quotaStore.boardState() }
-
     func reloadQuotaVisibilityFromPreferences() {
         applyQuotaPlate()
     }
@@ -735,15 +732,6 @@ final class TouchBarWindowController: NSWindowController, NSWindowDelegate {
         }
         guard quotaRefreshTask == nil else { return }
         let generation = workspaceGeneration
-        loadRefreshTask = Task { @MainActor [weak self] in
-            while !Task.isCancelled {
-                let percent = await WindowServerLoad.sample()
-                guard !Task.isCancelled, self?.canUpdateWorkspace(from: generation) == true else { return }
-                self?.rootView.loadedWorkspaceView?.showWindowServerLoad(percent)
-                self?.workspaceTouchBarController?.showWindowServerLoad(percent)
-                try? await Task.sleep(for: .seconds(3), tolerance: .milliseconds(300))
-            }
-        }
         quotaRefreshTask = Task { @MainActor [weak self] in
             await self?.loadOpenUsageQuota(generation: generation)
             while !Task.isCancelled {
@@ -792,8 +780,6 @@ final class TouchBarWindowController: NSWindowController, NSWindowDelegate {
     }
 
     private func cancelWorkspaceAsyncWork(invalidateSession: Bool) {
-        loadRefreshTask?.cancel()
-        loadRefreshTask = nil
         quotaRefreshTask?.cancel()
         quotaRefreshTask = nil
         if invalidateSession {

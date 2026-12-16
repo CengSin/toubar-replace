@@ -1,5 +1,4 @@
 import AppKit
-import ImageIO
 import TouchBarPrivateAPI
 
 enum WorkspaceTouchBarLayout {
@@ -73,7 +72,7 @@ enum WorkspaceTouchBarLayout {
 
     static let quotaGroupMinimumWidth: CGFloat = 144
 
-    static let quotaGroupTwoMetricMinimumWidth: CGFloat = 128
+    static let quotaGroupTwoMetricMinimumWidth: CGFloat = 104
     static let quotaGroupSpacing: CGFloat = 4
 
     static func quotaGroupMinimumWidth(showsFiveHour: Bool) -> CGFloat {
@@ -266,6 +265,7 @@ enum WorkspaceTouchBarStyle {
         alpha: 1
     )
 
+    static let launcherBackground = NSColor(white: 0.105, alpha: 1)
     static let itemHighlightedBackground = NSColor.white.withAlphaComponent(0.22)
     static let itemHighlightBorderColor = NSColor.white.withAlphaComponent(0.32)
     static let dividerColor = NSColor(srgbRed: 41/255, green: 41/255, blue: 41/255, alpha: 1)
@@ -281,7 +281,7 @@ enum WorkspaceTouchBarStyle {
     static let imageTitleSpacing: CGFloat = 7
     static let iconWidth: CGFloat = 16
     static let appIconSize: CGFloat = 26
-    static let agentIconSize: CGFloat = 22
+    static let agentIconSize: CGFloat = 16
     @MainActor
     static var titleFont: NSFont {
         NSFont.systemFont(ofSize: 12, weight: .semibold)
@@ -293,7 +293,7 @@ enum WorkspaceTouchBarStyle {
     }
 
     @MainActor
-    static let quotaValueFont = NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .semibold)
+    static let quotaValueFont = NSFont.monospacedDigitSystemFont(ofSize: 9.5, weight: .semibold)
 
     @MainActor
     static var microFont: NSFont {
@@ -324,68 +324,23 @@ enum WorkspaceTouchBarStyle {
     }
 
     @MainActor
-    static func providerIcon(for id: QuotaProviderID, foregroundColor: NSColor = primaryTextColor) -> NSImage? {
-        if let resourceName = id.iconResourceName,
-            let bundled = bundledIcon(named: resourceName)
-        {
-            return bundled
-        }
-        return NSImage(
-            systemSymbolName: id.placeholderSymbolName,
-            accessibilityDescription: id.displayName
-        )?.withSymbolConfiguration(
-            NSImage.SymbolConfiguration(pointSize: 14, weight: .semibold)
-                .applying(.init(paletteColors: [foregroundColor]))
-        )
+    static func providerIcon(for id: QuotaProviderID) -> NSImage? {
+        bundledIcon(named: id.iconResourceName) ?? bundledIcon(named: "openusage")
     }
 
     @MainActor
     private static var bundledIcons: [String: NSImage] = [:]
 
     @MainActor
-    static func bundledIcon(named resourceName: String) -> NSImage? {
-        if let cached = bundledIcons[resourceName] { return cached }
-        var candidates: [URL?] = [
-            Bundle.main.url(
-                forResource: resourceName,
-                withExtension: "png",
-                subdirectory: "AgentIcons"
-            ),
-            Bundle.main.resourceURL?
-                .appendingPathComponent("AgentIcons", isDirectory: true)
-                .appendingPathComponent("\(resourceName).png"),
-        ]
-
-        if let exeDir = Bundle.main.executableURL?.deletingLastPathComponent() {
-            let spmBundle = exeDir.appendingPathComponent(
-                "ToubarReplace_ToubarReplace.bundle",
-                isDirectory: true
-            )
-            candidates.append(
-                spmBundle.appendingPathComponent("\(resourceName).png")
-            )
-            candidates.append(
-                spmBundle
-                    .appendingPathComponent("AgentIcons", isDirectory: true)
-                    .appendingPathComponent("\(resourceName).png")
-            )
-        }
-        let options = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceThumbnailMaxPixelSize: Int(agentIconSize * 2),
-        ] as CFDictionary
-        for candidate in candidates {
-            guard let url = candidate,
-                  FileManager.default.fileExists(atPath: url.path),
-                  let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-                  let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, options)
-            else { continue }
-            let image = NSImage(cgImage: thumbnail, size: NSSize(width: agentIconSize, height: agentIconSize))
-            image.isTemplate = false
-            bundledIcons[resourceName] = image
-            return image
-        }
-        return nil
+    static func bundledIcon(named name: String) -> NSImage? {
+        if let cached = bundledIcons[name] { return cached }
+        let packaged = Bundle.main.bundleURL.pathExtension == "app"
+        let bundle = packaged ? Bundle.main : Bundle.module
+        guard let url = bundle.url(forResource: name, withExtension: "svg", subdirectory: packaged ? "ProviderIcons" : nil),
+              let image = NSImage(contentsOf: url) else { return nil }
+        image.isTemplate = name != "antigravity"
+        bundledIcons[name] = image
+        return image
     }
 
     @MainActor
@@ -519,7 +474,7 @@ final class WorkspaceChromeButton: NSButton {
             WorkspaceTouchBarStyle.applyItemChrome(to: layer,
                                     highlighted: isHighlighted, enabled: isEnabled)
             if role != .standard && !isHighlighted {
-                layer?.backgroundColor = NSColor.clear.cgColor
+                layer?.backgroundColor = WorkspaceTouchBarStyle.launcherBackground.cgColor
             }
         }
         if image?.isTemplate != false {
@@ -614,7 +569,8 @@ final class WorkspaceTouchBarContentView: NSView {
         self.customView = customView
         super.init(frame: .zero)
         collapseButton.image = TouchBarGlyph.collapse
-        collapseButton.bezelStyle = .rounded
+        collapseButton.isBordered = false
+        collapseButton.contentTintColor = WorkspaceTouchBarStyle.secondaryTextColor
         collapseButton.imagePosition = .imageOnly
         collapseButton.target = self
         collapseButton.action = #selector(collapse)
@@ -849,26 +805,35 @@ final class WorkspaceCustomAppsView: NSView {
 
 @MainActor
 final class QuotaMetricView: NSView {
-    private(set) var text = NSAttributedString()
+    let caption = NSTextField(labelWithString: "")
+    let value = NSTextField(labelWithString: "")
 
-    private var caption = NSAttributedString()
-
-    func display(_ metric: QuotaMetric, color: NSColor? = nil) {
-        let secondary = WorkspaceTouchBarStyle.secondaryTextColor
-        caption = NSAttributedString(string: color == nil ? metric.caption : "", attributes: [
-            .font: WorkspaceTouchBarStyle.microFont, .foregroundColor: secondary,
-        ])
-        text = NSAttributedString(string: metric.valueText, attributes: [
-            .font: WorkspaceTouchBarStyle.quotaValueFont,
-            .foregroundColor: metric.isAvailable ? (color ?? WorkspaceTouchBarStyle.primaryTextColor) : secondary,
-        ])
-        needsDisplay = true
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        caption.font = WorkspaceTouchBarStyle.microFont
+        caption.textColor = WorkspaceTouchBarStyle.secondaryTextColor
+        value.font = WorkspaceTouchBarStyle.quotaValueFont
+        for field in [caption, value] {
+            field.alignment = .center
+            field.lineBreakMode = .byClipping
+            addSubview(field)
+        }
     }
 
-    override func draw(_ dirtyRect: NSRect) {
-        caption.draw(at: NSPoint(x: 0, y: floor((bounds.height - caption.size().height) / 2)))
-        let size = text.size()
-        text.draw(at: NSPoint(x: floor(bounds.width - size.width), y: floor((bounds.height - size.height) / 2)))
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    func display(_ metric: QuotaMetric, color: NSColor = WorkspaceTouchBarStyle.primaryTextColor) {
+        caption.stringValue = metric.caption
+        value.stringValue = metric.valueText
+        value.textColor = metric.isAvailable ? color : WorkspaceTouchBarStyle.secondaryTextColor
+    }
+
+    override func layout() {
+        super.layout()
+        let mid = floor(bounds.midY)
+        caption.frame = NSRect(x: 0, y: mid, width: bounds.width, height: 13)
+        value.frame = NSRect(x: 0, y: mid - 13, width: bounds.width, height: 13)
     }
 }
 
@@ -876,29 +841,20 @@ final class QuotaMetricView: NSView {
 final class QuotaProviderGroupView: NSView {
     private let iconView = NSImageView()
     private let separator = CALayer()
-    var hasPrecedingGroup = false {
-        didSet { updateSeparator() }
-    }
-
-    private func updateSeparator() {
-        separator.isHidden = !hasPrecedingGroup
-    }
-
     private let fiveHourView = QuotaMetricView()
     private let weeklyView = QuotaMetricView()
     private let resetView = QuotaMetricView()
-    private let clock = NSImageView()
-    private let statusCaption = NSTextField(labelWithString: "")
     private(set) var state: QuotaProviderGroupState?
+    var hasPrecedingGroup = false {
+        didSet { separator.isHidden = !hasPrecedingGroup }
+    }
 
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
+    override init(frame: NSRect) {
+        super.init(frame: frame)
         wantsLayer = true
-        layer?.masksToBounds = true
         layer?.cornerCurve = .continuous
-        layer?.cornerRadius = WorkspaceTouchBarStyle.cornerRadius
         layer?.backgroundColor = NSColor.clear.cgColor
-        iconView.imageScaling = .scaleProportionallyDown
+        iconView.imageScaling = .scaleProportionallyUpOrDown
         iconView.contentTintColor = WorkspaceTouchBarStyle.primaryTextColor
         addSubview(iconView)
         separator.backgroundColor = WorkspaceTouchBarStyle.dividerColor.cgColor
@@ -908,85 +864,49 @@ final class QuotaProviderGroupView: NSView {
         addSubview(fiveHourView)
         addSubview(weeklyView)
         addSubview(resetView)
-        clock.image = NSImage(systemSymbolName: "clock", accessibilityDescription: "重置")
-        clock.imageScaling = .scaleProportionallyUpOrDown
-        clock.contentTintColor = WorkspaceTouchBarStyle.countdownColor
-        addSubview(clock)
-        statusCaption.font = WorkspaceTouchBarStyle.microFont
-        statusCaption.textColor = WorkspaceTouchBarStyle.secondaryTextColor
-        addSubview(statusCaption)
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
     }
 
     @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
+    required init?(coder: NSCoder) { fatalError() }
 
     func display(_ state: QuotaProviderGroupState) {
         self.state = state
-        iconView.image = WorkspaceTouchBarStyle.providerIcon(
-            for: state.provider,
-            foregroundColor: WorkspaceTouchBarStyle.primaryTextColor
-        )
-        iconView.contentTintColor = WorkspaceTouchBarStyle.primaryTextColor
-        statusCaption.stringValue = state.balance?.caption ?? state.reset.caption
-        resetView.isHidden = state.balance != nil
-        clock.isHidden = resetView.isHidden
-        if let balance = state.balance {
-            fiveHourView.isHidden = true
-            weeklyView.display(QuotaMetric(caption: balance.caption,
-                                           value: balance.valueText),
-                              color: WorkspaceTouchBarStyle.balanceColor)
-            toolTip = state.tooltip
-            setAccessibilityLabel("\(state.title) 额度，\(balance.caption) \(balance.valueText)")
-            needsLayout = true
-            return
-        }
-
-        fiveHourView.isHidden = !state.fiveHour.isAvailable
-        if state.fiveHour.isAvailable {
-            fiveHourView.display(state.fiveHour)
-        }
-        weeklyView.display(state.weekly)
-        resetView.display(state.reset, color: WorkspaceTouchBarStyle.countdownColor)
+        iconView.image = WorkspaceTouchBarStyle.providerIcon(for: state.provider)
         toolTip = state.tooltip
         setAccessibilityLabel(state.tooltip)
+        fiveHourView.isHidden = state.balance != nil || !state.fiveHour.isAvailable
+        resetView.isHidden = state.balance != nil
+        if let balance = state.balance {
+            weeklyView.display(QuotaMetric(caption: balance.caption, value: balance.valueText),
+                               color: WorkspaceTouchBarStyle.balanceColor)
+        } else {
+            fiveHourView.display(state.fiveHour)
+            weeklyView.display(state.weekly)
+            resetView.display(state.reset, color: WorkspaceTouchBarStyle.countdownColor)
+        }
         needsLayout = true
     }
 
     override func layout() {
         super.layout()
-        let scale = window?.backingScaleFactor
-            ?? NSScreen.main?.backingScaleFactor
-            ?? 2
-        layer?.contentsScale = scale
-        guard bounds.width > 1, bounds.height > 1 else { return }
-
-        separator.frame = CGRect(x: 0, y: floor((bounds.height - 16) / 2), width: 1, height: 16)
-        let iconSize = min(16, max(0, bounds.height - 6))
-        iconView.frame = NSRect(x: 4, y: floor(bounds.midY - iconSize / 2), width: iconSize, height: iconSize)
-        let start = iconView.frame.maxX + 3
-        let mid = floor(bounds.midY)
-        let right = bounds.width - 6
-        statusCaption.alignment = .right
-        if state?.balance != nil {
-            weeklyView.frame = NSRect(x: start, y: mid, width: right - start, height: 13)
-            statusCaption.frame = NSRect(x: start, y: mid - 13, width: right - start, height: 13)
-            return
+        let size = WorkspaceTouchBarStyle.agentIconSize
+        let y = floor(bounds.midY - size / 2)
+        separator.frame = CGRect(x: 0, y: y, width: 1, height: size)
+        iconView.frame = NSRect(x: 4, y: y, width: size, height: size)
+        var area = NSRect(x: iconView.frame.maxX, y: 0, width: max(0, bounds.width - iconView.frame.maxX),
+                          height: bounds.height)
+        if !resetView.isHidden {
+            let resetWidth = max(48, floor(area.width * 0.40))
+            (resetView.frame, area) = area.divided(atDistance: resetWidth, from: .maxXEdge)
         }
-        let split = floor(start + (right - start) / 2)
-        let leftWidth = fiveHourView.isHidden ? 46 : split - start - 3
-        fiveHourView.frame = NSRect(x: start, y: mid, width: leftWidth, height: 13)
-        weeklyView.frame = NSRect(x: start, y: fiveHourView.isHidden ? mid - 6 : mid - 13,
-                                  width: leftWidth, height: 13)
-        resetView.frame = NSRect(x: start + leftWidth + 4, y: mid - 13,
-                                 width: right - start - leftWidth - 4, height: 13)
-        statusCaption.frame = NSRect(x: right - 24, y: mid, width: 26, height: 13)
-        clock.frame = NSRect(x: right - 34, y: mid + 2, width: 9, height: 9)
+        if !fiveHourView.isHidden {
+            (fiveHourView.frame, area) = area.divided(atDistance: floor(area.width / 2), from: .minXEdge)
+        }
+        if resetView.isHidden { area.size.width = min(area.width, max(58, weeklyView.value.intrinsicContentSize.width + 2)) }
+        weeklyView.frame = area
     }
-
 }
 
 @MainActor
@@ -1178,7 +1098,7 @@ final class WorkspaceTouchBarController: NSObject, NSTouchBarDelegate {
     }
 
     private let touchBar = NSTouchBar()
-    private let quotaPlate = WorkspaceMetricsView(frame: .zero)
+    private let quotaPlate = QuotaPlateView(frame: .zero)
     private let customAppsView = WorkspaceCustomAppsView()
     private let returnView = WorkspaceReturnItemView()
     private lazy var contentView = WorkspaceTouchBarContentView(
@@ -1291,10 +1211,6 @@ final class WorkspaceTouchBarController: NSObject, NSTouchBarDelegate {
         TBRSetSystemModalShowsCloseBoxWhenFrontMost(true)
         previousPresentationMode = nil
         hadPreviousPresentationMode = false
-    }
-
-    func showWindowServerLoad(_ percent: Double?) {
-        quotaPlate.showLoad(percent)
     }
 
     func showQuota(_ state: QuotaBoardState) {

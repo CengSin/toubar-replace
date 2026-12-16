@@ -67,36 +67,16 @@ struct QuotaProviderID: Hashable, Codable, Sendable, RawRepresentable {
         }
     }
 
-    var iconResourceName: String? {
+    var iconResourceName: String {
         switch family {
-        case .codex:
-            return "codex"
-        case .grokBuild:
-            return "grokBuild"
-        case .grokBots:
-            return "grokBots"
-        case .cursor:
-            return "cursor"
-        case .claude:
-            return "claudeCode"
-        case .antigravity:
-            return "antigravity"
-        case .openrouter:
-            return "openrouter"
-        case .copilot:
-            return "copilot"
-        case .opencode:
-            return "opencode"
-        case .ollama:
-            return "ollama"
-        case .devin:
-            return "devin"
+        case .grokBuild, .grokBots: return "grok"
+        case .codex, .cursor, .claude, .antigravity, .copilot, .opencode, .ollama, .devin, .openrouter:
+            return family.rawValue
         default:
-            return nil
+            let name = family.rawValue
+            return ["amp", "cliproxyapi", "muse", "zai"].contains(name) ? name : "openusage"
         }
     }
-
-    var placeholderSymbolName: String { "percent" }
 
     private static func titleCased(_ raw: String) -> String {
         raw.split { $0 == "." || $0 == "-" || $0 == "_" }

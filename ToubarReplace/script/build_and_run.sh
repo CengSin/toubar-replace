@@ -21,10 +21,10 @@ swift build --disable-sandbox
 build_dir="$(swift build --disable-sandbox --show-bin-path)"
 app_dir="$root_dir/dist/ToubarReplace.app"
 /usr/bin/pkill -x ToubarReplace >/dev/null 2>&1 || true
-mkdir -p "$app_dir/Contents/MacOS" "$app_dir/Contents/Resources/AgentIcons"
+mkdir -p "$app_dir/Contents/MacOS" "$app_dir/Contents/Resources/ProviderIcons"
 cp "$build_dir/ToubarReplace" "$app_dir/Contents/MacOS/ToubarReplace"
 cp "$root_dir/Packaging/Info.plist" "$app_dir/Contents/Info.plist"
-cp "$root_dir/Sources/ToubarReplace/Resources/AgentIcons/"*.png "$app_dir/Contents/Resources/AgentIcons/"
+cp "$root_dir/Sources/ToubarReplace/Resources/ProviderIcons/"*.svg "$app_dir/Contents/Resources/ProviderIcons/"
 if [[ -f "$root_dir/Resources/AppIcon-source.png" ]]; then
   cp "$root_dir/Resources/AppIcon-source.png" "$app_dir/Contents/Resources/AppIcon.png"
 fi

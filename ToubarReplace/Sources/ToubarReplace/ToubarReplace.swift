@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 @MainActor
 final class ToubarReplaceAppDelegate: NSObject, NSApplicationDelegate {
     private var windowController: TouchBarWindowController?
+    private let loadHUD = WindowServerHUD()
     private var statusItem: NSStatusItem?
     private var settingsWindowController: TouchBarSettingsWindowController?
     private var terminationSignalSources: [any DispatchSourceSignal] = []
@@ -49,9 +50,11 @@ final class ToubarReplaceAppDelegate: NSObject, NSApplicationDelegate {
         windowController = controller
         installStatusItem()
         controller.start()
+        loadHUD.start()
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        loadHUD.stop()
         windowController?.stop()
     }
 
@@ -87,6 +90,7 @@ final class ToubarReplaceAppDelegate: NSObject, NSApplicationDelegate {
         let workspaceItem = NSMenuItem(title: "切换 Touch Bar / Workspace", action: #selector(toggleWorkspace), keyEquivalent: "")
         workspaceItem.target = self
         menu.addItem(workspaceItem)
+        menu.addItem(loadHUD.menuItem)
 
         let settingsItem = NSMenuItem(
             title: "设置…",
@@ -178,7 +182,6 @@ final class ToubarReplaceAppDelegate: NSObject, NSApplicationDelegate {
             onCustomAppsChanged: { [weak self] in
                 self?.windowController?.reloadCustomAppsFromPreferences()
             },
-            previewState: { [weak self] in self?.windowController?.quotaPreviewState ?? .empty },
             onQuotaVisibilityChanged: { [weak self] in
                 self?.windowController?.reloadQuotaVisibilityFromPreferences()
             },

@@ -75,7 +75,7 @@ final class DesktopCapsuleButton: NSView {
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
-        imageView.contentTintColor = .white
+        imageView.contentTintColor = WorkspaceTouchBarStyle.secondaryTextColor
         imageView.imageScaling = .scaleProportionallyDown
         addSubview(imageView)
         setAccessibilityElement(true)

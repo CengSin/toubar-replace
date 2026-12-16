@@ -188,9 +188,6 @@ final class TouchBarSettingsWindowController: NSWindowController,
     private let onPixelSizeChanged: (CGSize) -> Void
     private let onPickApplication: (@escaping (URL?) -> Void) -> Void
     private let onCustomAppsChanged: () -> Void
-    private let previewState: () -> QuotaBoardState
-    private let preview = QuotaPlateView(frame: .zero)
-    private let previewNote = NSTextField(wrappingLabelWithString: "")
     private let onQuotaVisibilityChanged: () -> Void
     private let onWindowClosed: () -> Void
 
@@ -202,7 +199,6 @@ final class TouchBarSettingsWindowController: NSWindowController,
         onPixelSizeChanged: @escaping (CGSize) -> Void,
         onPickApplication: @escaping (@escaping (URL?) -> Void) -> Void,
         onCustomAppsChanged: @escaping () -> Void,
-        previewState: @escaping () -> QuotaBoardState,
         onQuotaVisibilityChanged: @escaping () -> Void,
         onWindowClosed: @escaping () -> Void
     ) {
@@ -216,7 +212,6 @@ final class TouchBarSettingsWindowController: NSWindowController,
         self.onPixelSizeChanged = onPixelSizeChanged
         self.onPickApplication = onPickApplication
         self.onCustomAppsChanged = onCustomAppsChanged
-        self.previewState = previewState
         self.onQuotaVisibilityChanged = onQuotaVisibilityChanged
         self.onWindowClosed = onWindowClosed
 
@@ -332,35 +327,7 @@ final class TouchBarSettingsWindowController: NSWindowController,
     }
 
     private func quotaSections() -> [NSView] {
-        preview.layer?.backgroundColor = NSColor.black.cgColor
-        preview.layer?.cornerRadius = 6
-        preview.heightAnchor.constraint(equalToConstant: 26).isActive = true
-        previewNote.font = .systemFont(ofSize: 12)
-        previewNote.textColor = .secondaryLabelColor
-        refreshPreview()
-        return [
-            SettingsForm.section("剩余额度", symbol: "textformat.size", rows: [
-                preview, previewNote,
-            ]),
-            SettingsForm.section("用量订阅", symbol: "list.bullet", rows: [quotaProvidersStack]),
-        ]
-    }
-
-    private func refreshPreview() {
-        var state = previewState()
-        let example = state.isEmpty && (quotaProviderChoices.isEmpty || quotaProviderChoices.contains {
-            !WorkspacePreferences.hiddenQuotaProviderIDs.contains($0.id.rawValue)
-        })
-        if example {
-            let group = QuotaProviderGroupState(provider: .codex, title: "Codex",
-                fiveHour: QuotaMetric(caption: "5h", value: "82%"),
-                weekly: QuotaMetric(caption: "周", value: "64%"),
-                reset: QuotaMetric(caption: "重置", value: "2h15m"),
-                tooltip: "示例数据")
-            state = QuotaBoardState(groups: [group])
-        }
-        preview.display(state)
-        previewNote.stringValue = (example ? "示例数据 · " : "") + "百分比为剩余额度，倒计时为周或长周期重置时间。"
+        [SettingsForm.section("用量订阅", symbol: "list.bullet", rows: [quotaProvidersStack])]
     }
 
     @available(*, unavailable)
@@ -382,7 +349,6 @@ final class TouchBarSettingsWindowController: NSWindowController,
     }
 
     private func refreshQuotaProviderRows() {
-        refreshPreview()
         let hidden = WorkspacePreferences.hiddenQuotaProviderIDs
         guard renderedProviders != quotaProviderChoices else {
             for button in providerButtons {
@@ -482,7 +448,6 @@ final class TouchBarSettingsWindowController: NSWindowController,
             visible: sender.state == .on
         )
         onQuotaVisibilityChanged()
-        refreshPreview()
     }
 
     @objc
@@ -490,7 +455,6 @@ final class TouchBarSettingsWindowController: NSWindowController,
         WorkspacePreferences.hiddenQuotaProviderIDs = []
         refreshQuotaProviderRows()
         onQuotaVisibilityChanged()
-        refreshPreview()
     }
 
     @objc
@@ -500,7 +464,6 @@ final class TouchBarSettingsWindowController: NSWindowController,
         )
         refreshQuotaProviderRows()
         onQuotaVisibilityChanged()
-        refreshPreview()
     }
 
     @objc

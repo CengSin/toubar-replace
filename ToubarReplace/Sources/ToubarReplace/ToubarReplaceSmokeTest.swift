@@ -60,26 +60,25 @@ enum ToubarReplaceSmokeTest {
             defaults.removePersistentDomain(forName: guardSuite)
         }
 
-        expect(WindowServerLoad.percentage(" 2 WindowServerHelper\n 123.4 WindowServer  ") == 123.4
-            && WindowServerLoad.percentage("nan WindowServer") == nil
-            && WindowServerLoad.percentage("") == nil,
+        let sample = WindowServerLoad.parse(" 2 88 WindowServerHelper\n 233 123.4 WindowServer  ")
+        expect(sample?.pid == 233 && sample?.percent == 123.4
+            && WindowServerLoad.parse("233 nan WindowServer") == nil
+            && WindowServerLoad.parse("233 -1 WindowServer") == nil
+            && WindowServerLoad.parse("") == nil,
             "WindowServer 应精确匹配进程名并保留多核占用", failures: &failures)
-        for width: CGFloat in [170, 540] {
-            let metrics = WorkspaceMetricsView(frame: NSRect(x: 0, y: 0, width: width, height: 26))
-            metrics.showLoad(123.4)
-            metrics.layoutSubtreeIfNeeded()
-            let labels = metrics.subviews.compactMap { $0 as? NSTextField }
-            let plate = metrics.subviews.first { $0 is QuotaPlateView }
-            expect(labels.count == 2 && labels.last?.stringValue == "123.4%"
-                && labels.allSatisfy { metrics.bounds.contains($0.frame) && $0.intrinsicContentSize.width <= $0.frame.width && $0.frame.minX > (plate?.frame.maxX ?? width) },
-                "负载区域应与额度横滑区分开", failures: &failures)
-        }
+        expect(WindowServerLoad.arguments(pid: 233).prefix(2) == ["-p", "233"]
+            && WindowServerLoad.arguments(pid: nil).first == "-A",
+            "缓存进程号后只查询 WindowServer", failures: &failures)
+        let bar = WorkspaceBarView(frame: NSRect(x: 0, y: 0, width: 1010, height: 30))
+        bar.layoutSubtreeIfNeeded()
+        expect(bar.subviews.contains { $0 is QuotaPlateView && $0.frame.width > 500 },
+               "软件工作台额度区应全部用于额度卡片", failures: &failures)
 
         let physicalTray = WorkspaceTouchBarLayout.trayFrame(in: NSRect(x: 0, y: 0, width: 956, height: 30))
         let fixedZones = WorkspaceTouchBarLayout.trayZoneFrames(tray: physicalTray)
         let quotaWidth = WorkspaceTouchBarLayout.zoneContentRect(fixedZones.quota).width
         let appWidth = WorkspaceTouchBarLayout.zoneContentRect(fixedZones.apps).width
-        let fourCards = WorkspaceTouchBarLayout.quotaScrollArrangement(plateWidth: quotaWidth - WorkspaceMetricsView.loadWidth - 4, groupCount: 4)
+        let fourCards = WorkspaceTouchBarLayout.quotaScrollArrangement(plateWidth: quotaWidth, groupCount: 4)
         expect(fixedZones.quota.width == floor((physicalTray.width - 12) * 0.6)
             && fixedZones.apps.maxX == physicalTray.maxX - 12 && fourCards.needsScroll
             && WorkspaceTouchBarLayout.equalSlotWidth(regionWidth: appWidth, slotCount: 6) >= 36,
@@ -315,12 +314,12 @@ enum ToubarReplaceSmokeTest {
                 && WorkspaceTouchBarLayout.slotVerticalInset == 2
                 && WorkspaceTouchBarLayout.trayTrailingSafeInset == 12
                 && WorkspaceTouchBarLayout.quotaGroupMinimumWidth == 144
-                && WorkspaceTouchBarLayout.quotaGroupTwoMetricMinimumWidth == 128
+                && WorkspaceTouchBarLayout.quotaGroupTwoMetricMinimumWidth == 104
                 && WorkspaceTouchBarLayout.quotaGroupSpacing == 4
                 && WorkspaceTouchBarStyle.controlHeight == 30
                 && WorkspaceTouchBarStyle.cornerRadius == 8
                 && WorkspaceTouchBarStyle.trayCornerRadius == 8
-                && WorkspaceTouchBarStyle.agentIconSize == 22
+                && WorkspaceTouchBarStyle.agentIconSize == 16
                 && WorkspaceTouchBarStyle.itemSpacing == 6
                 && WorkspaceTouchBarStyle.canvasInset == 4,
             "Workspace quota 6|4 geometry must stay stable",
@@ -613,7 +612,7 @@ enum ToubarReplaceSmokeTest {
         weeklyOnlyPlate.layoutSubtreeIfNeeded()
         expect(
             weeklyOnlyPlate.groupViews.count == 1
-                && weeklyOnlyPlate.groupViews[0].frame.width == 140,
+                && weeklyOnlyPlate.groupViews[0].frame.width == 116,
             "a single weekly card should keep both metrics close to its icon",
             failures: &failures
         )
@@ -654,13 +653,13 @@ enum ToubarReplaceSmokeTest {
             mixedWidths.needsScroll == false
                 && mixedWidths.groupWidths.count == 2
                 && abs(mixedWidths.groupWidths[0] - 156) < 0.5
-                && abs(mixedWidths.groupWidths[1] - 140) < 0.5,
+                && abs(mixedWidths.groupWidths[1] - 116) < 0.5,
             "mixed cards should cap spare width",
             failures: &failures
         )
         let liveMix = WorkspaceTouchBarLayout.quotaScrollArrangement(
             plateWidth: 614, showsFiveHourPerGroup: [true, false, false, false])
-        expect(abs(liveMix.contentWidth - 588) < 0.5
+        expect(abs(liveMix.contentWidth - 516) < 0.5
             && liveMix.groupWidths[0] < 1.5 * liveMix.groupWidths[1],
             "a lone short-term quota must not absorb the entire remaining width", failures: &failures)
         quotaPlate.setFrameSize(NSSize(width: 240, height: 26))
@@ -727,16 +726,16 @@ enum ToubarReplaceSmokeTest {
         ]
         appsView.display(apps: fixtureApps)
         let launchers = appsView.subviews.compactMap { $0 as? WorkspaceChromeButton }.filter { !$0.isHidden }
-        expect(launchers.count == 4 && launchers.allSatisfy { $0.layer?.backgroundColor?.alpha == 0 }
+        expect(launchers.count == 4 && launchers.allSatisfy { $0.layer?.backgroundColor == WorkspaceTouchBarStyle.launcherBackground.cgColor }
             && launchers.filter { $0.role == .application }.count == 3
             && launchers.first { $0.role == .settings }?.contentTintColor?.alphaComponent == 0.65
             && WorkspaceTouchBarStyle.appIconSize == 26,
-            "应用图标默认透明，设置齿轮使用次级颜色", failures: &failures)
+            "应用槽使用深灰底色，设置齿轮使用次级颜色", failures: &failures)
         if let key = launchers.first(where: { $0.role == .application }) {
             key.highlight(true)
-            expect((key.layer?.backgroundColor?.alpha ?? 0) > 0, "按下应用按钮应高亮", failures: &failures)
+            expect(key.layer?.backgroundColor == WorkspaceTouchBarStyle.itemHighlightedBackground.cgColor, "按下应用按钮应高亮", failures: &failures)
             key.highlight(false)
-            expect(key.layer?.backgroundColor?.alpha == 0, "松开应用按钮应恢复透明", failures: &failures)
+            expect(key.layer?.backgroundColor == WorkspaceTouchBarStyle.launcherBackground.cgColor, "松开应用按钮应恢复底色", failures: &failures)
         }
         let previousButtons = appsView.subviews
         appsView.display(apps: fixtureApps)
@@ -770,8 +769,7 @@ enum ToubarReplaceSmokeTest {
         )
         expect(
             QuotaProviderID.preferredDisplayOrder.allSatisfy { provider in
-                guard let name = provider.iconResourceName,
-                      let icon = WorkspaceTouchBarStyle.bundledIcon(named: name)
+                guard let icon = WorkspaceTouchBarStyle.bundledIcon(named: provider.iconResourceName)
                 else { return false }
                 return WorkspaceTouchBarStyle.providerIcon(for: provider) === icon
             },
@@ -1009,7 +1007,7 @@ enum ToubarReplaceSmokeTest {
             let now = Date()
             let pools = OpenUsageLimitsMapper.pools(from: envelope, now: now)
             let expectedIcons = [
-                ("grok@d4", "grokBuild"), ("grokBots@c3", "grokBots"),
+                ("grok@d4", "grok"), ("grokBots@c3", "grok"),
                 ("codex@a1", "codex"), ("codex@b2", "codex"), ("cursor@c3", "cursor"),
                 ("antigravity@e5", "antigravity"), ("openrouter@f6", "openrouter"),
             ]
@@ -1312,6 +1310,11 @@ enum ToubarReplaceSmokeTest {
         switcher.onToggle = { actions.append("open") }
         switcher.onCollapse = { actions.append("hide") }
         keys.forEach { $0.performClick(nil) }
+        workspaceItemProbe.onCollapse = { actions.append("workspace-hide") }
+        workspaceItemProbe.collapseButton.performClick(nil)
+        let desktopHide = bar.subviews.compactMap { $0 as? DesktopCapsuleButton }.first
+        bar.onCollapse = { actions.append("desktop-hide") }
+        _ = desktopHide?.accessibilityPerformPress()
         expect(
             switcher.fittingSize == NSSize(width: 86, height: 30)
                 && keys.map { $0.accessibilityIdentifier() } == [
@@ -1322,9 +1325,11 @@ enum ToubarReplaceSmokeTest {
                 && keys[0].image === TouchBarGlyph.workspace
                 && keys[1].image === TouchBarGlyph.collapse
                 && workspaceItemProbe.collapseButton.image === TouchBarGlyph.collapse
-                && workspaceItemProbe.collapseButton.isBordered
-                && actions == ["open", "hide"],
-            "切换键与隐藏键应保持原尺寸、独立图标和操作",
+                && !workspaceItemProbe.collapseButton.isBordered
+                && workspaceItemProbe.collapseButton.contentTintColor == WorkspaceTouchBarStyle.secondaryTextColor
+                && desktopHide?.acceptsPointerInput == true
+                && actions == ["open", "hide", "workspace-hide", "desktop-hide"],
+            "镜像保留原按键样式，工作台隐藏键无边框，三处隐藏操作均生效",
             failures: &failures
         )
         expect(

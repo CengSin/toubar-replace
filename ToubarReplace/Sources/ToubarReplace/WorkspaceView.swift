@@ -10,7 +10,7 @@ final class WorkspaceBarView: NSView {
     private let switcherButton = WorkspaceChromeButton()
     private let collapseButton = DesktopCapsuleButton(frame: .zero)
     private let trayView = NSView()
-    private let quotaPlate = WorkspaceMetricsView(frame: .zero)
+    private let quotaPlate = QuotaPlateView(frame: .zero)
     private let customAppsView = WorkspaceCustomAppsView()
     private let zoneDivider = NSView()
     var onToggleWorkspace: (() -> Void)?
@@ -40,6 +40,7 @@ final class WorkspaceBarView: NSView {
         switcherButton.setAccessibilityLabel("返回 Touch Bar 镜像")
         addSubview(switcherButton)
         collapseButton.setImage(TouchBarGlyph.collapse, label: "隐藏 ToubarReplace")
+        collapseButton.acceptsPointerInput = true
         collapseButton.onPress = { [weak self] in self?.onCollapse?() }
         addSubview(collapseButton)
 
@@ -80,10 +81,6 @@ final class WorkspaceBarView: NSView {
     func reloadCustomAppsFromPreferences() {
         customAppsView.display(apps: WorkspacePreferences.customApps)
         needsLayout = true
-    }
-
-    func showWindowServerLoad(_ percent: Double?) {
-        quotaPlate.showLoad(percent)
     }
 
     func showQuota(_ state: QuotaBoardState) {

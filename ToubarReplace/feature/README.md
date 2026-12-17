@@ -28,6 +28,6 @@
 - 用户称呼：窗口服务器负载、WS CPU
 - 入口：首次启动默认显示，在状态栏菜单勾选「WindowServer 负载浮窗」切换显隐，按住圆形浮窗拖动。
 - 关键选择器：`WindowServerHUD`、`WindowServerDial`、`WindowServerLoad`、Autosave Name `ToubarReplace.WindowServerHUD`、辅助功能标签「WindowServer CPU 占用率」
-- 子功能：直径 36 pt 的圆形浮窗独立于工作台，记住位置和显隐偏好。中央以整数百分比显示 WindowServer 进程 CPU 占用率，100% 对应一个逻辑核心，达到一个核心时圆环变为橙色。可见时约每 2 秒刷新，复用进程号查询。隐藏、完全遮挡、休眠或切换到其他用户时暂停。
+- 子功能：直径 36 pt 的圆形浮窗独立于工作台，记住位置和显隐偏好。背景显示系统内存压力，绿色表示正常，黄色表示警告，红色表示危急，深灰色表示读数暂缺。中央以整数百分比显示 WindowServer 进程 CPU 占用率，100% 对应一个逻辑核心，达到一个核心时圆环变为橙色。可见时约每 2 秒刷新，复用进程号查询。隐藏、完全遮挡、休眠或切换到其他用户时暂停。
 - 前置条件：应用可调用系统 `/bin/ps` 读取 WindowServer 进程信息。
 - 常见故障现象：显示「—」时等待进程重新定位，连续失败时约每 15 秒重试。持续显示时用 `/bin/ps -A -o pid=,pcpu=,ucomm=` 检查 WindowServer 行。

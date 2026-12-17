@@ -9,7 +9,10 @@ enum WorkspaceAppearanceSmokeTest {
         }
 
         let dial = WindowServerDial(frame: NSRect(origin: .zero, size: WindowServerDial.size))
-        dial.display(123.4)
+        for pressure in [WindowServerDial.Pressure.normal, .warning, .critical, .unknown] {
+            dial.display(123.4, pressure: pressure)
+            check(dial.layer?.backgroundColor == pressure.background.cgColor, "CPU 不变时浮窗背景仍应随内存压力更新")
+        }
         check(dial.bounds.size == NSSize(width: 36, height: 36) && dial.layer?.cornerRadius == 18
               && dial.accessibilityValue() as? String == "123%", "负载浮窗直径 36 pt，保留多核数值")
         let root = TouchBarRootView(frame: NSRect(x: 0, y: 0, width: 500, height: 30))

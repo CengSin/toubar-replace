@@ -43,13 +43,35 @@ struct WindowServerLoad: Sendable {
 @MainActor
 final class WindowServerDial: NSView {
     static let size = NSSize(width: 36, height: 36)
+    enum Pressure: Int32 {
+        case unknown = 0, normal = 1, warning = 2, critical = 4
+
+        static var current: Self {
+            var value: Int32 = 0
+            var size = MemoryLayout.size(ofValue: value)
+            guard sysctlbyname("kern.memorystatus_vm_pressure_level", &value, &size, nil, 0) == 0
+            else { return .unknown }
+            return Self(rawValue: value) ?? .unknown
+        }
+
+        var background: NSColor {
+            switch self {
+            case .normal: NSColor(srgbRed: 0.04, green: 0.36, blue: 0.19, alpha: 0.96)
+            case .warning: NSColor(srgbRed: 0.49, green: 0.37, blue: 0.01, alpha: 0.96)
+            case .critical: NSColor(srgbRed: 0.61, green: 0.09, blue: 0.11, alpha: 0.96)
+            case .unknown: NSColor(white: 0.065, alpha: 0.96)
+            }
+        }
+    }
+
+    private var pressure = Pressure.unknown
     private var reading = "—"
     private let ring = CAShapeLayer()
 
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
-        layer?.backgroundColor = NSColor(white: 0.065, alpha: 0.96).cgColor
+        layer?.backgroundColor = pressure.background.cgColor
         layer?.cornerRadius = bounds.midX
         let circle = NSBezierPath()
         circle.appendArc(withCenter: NSPoint(x: bounds.midX, y: bounds.midY),
@@ -65,7 +87,7 @@ final class WindowServerDial: NSView {
         }
         ring.strokeEnd = 0
         ring.actions = ["strokeEnd": NSNull(), "strokeColor": NSNull()]
-        toolTip = "WindowServer CPU 占用率 · 100% 对应一个逻辑核心 · 拖动移位"
+        toolTip = "WindowServer CPU 占用率 · 100% 对应一个逻辑核心 · 内存压力：绿正常、黄警告、红危急 · 拖动移位"
         setAccessibilityElement(true)
         setAccessibilityRole(.staticText)
         setAccessibilityLabel("WindowServer CPU 占用率")
@@ -80,7 +102,11 @@ final class WindowServerDial: NSView {
         window?.performDrag(with: event)
     }
 
-    func display(_ percent: Double?) {
+    func display(_ percent: Double?, pressure: Pressure = .current) {
+        if self.pressure != pressure {
+            self.pressure = pressure
+            layer?.backgroundColor = pressure.background.cgColor
+        }
         let next = percent.map { String(format: "%.0f%%", $0) } ?? "—"
         guard next != reading else { return }
         reading = next
